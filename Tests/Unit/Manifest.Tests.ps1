@@ -1,6 +1,6 @@
 ﻿BeforeDiscovery {
     $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-    # PowerShell files with non-ASCII content must carry a UTF-8 BOM for Windows PowerShell 5.1.
+    # PowerShell files with non-ASCII content must carry a UTF-8 BOM, the convention of this repository.
     $script:nonAsciiFiles = Get-ChildItem -Path $repoRoot -Recurse -Include '*.ps1', '*.psm1', '*.psd1' |
         Where-Object { $_.FullName -notmatch '[\\/](\.git|output)[\\/]' } |
         Where-Object { [IO.File]::ReadAllBytes($_.FullName) | Where-Object { $_ -gt 127 } | Select-Object -First 1 } |

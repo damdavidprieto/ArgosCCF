@@ -116,9 +116,8 @@ function New-CCFFileMutex {
     $name = Get-CCFFileMutexName -Path $Path
     if ($IsLinux -or $IsMacOS) { return [System.Threading.Mutex]::new($false, $name) }
     if ($null -eq $CCFMutex.Security) {
-        # The types are looked up by name: MutexAcl exists only in PowerShell 7, the constructor with permissions only in 5.1.
-        $rightsType = 'System.Security.AccessControl.MutexRights' -as [type]
-        $CCFMutex.Acl = 'System.Threading.MutexAcl' -as [type]
+        $rightsType = [System.Security.AccessControl.MutexRights]
+        $CCFMutex.Acl = [System.Threading.MutexAcl]
         $CCFMutex.UseRights = [Enum]::Parse($rightsType, 'Synchronize, Modify')
         $security = New-Object -TypeName 'System.Security.AccessControl.MutexSecurity'
         foreach ($sid in 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-11') {
@@ -454,9 +453,7 @@ function Unprotect-CCFChainKey {
     if ($IsLinux -or $IsMacOS) { throw 'Chain keys are protected with Windows DPAPI and need Windows.' }
     $full = [System.IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($Path))
     if (-not [System.IO.File]::Exists($full)) { throw "The chain key file does not exist: $full" }
-    Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
-    # Looked up by name: in Windows PowerShell the type is only there once its assembly is loaded.
-    $dpapi = 'System.Security.Cryptography.ProtectedData' -as [type]
+    $dpapi = [System.Security.Cryptography.ProtectedData]
     try { $bytes = [System.IO.File]::ReadAllBytes($full) }
     catch { throw "The chain key in $full cannot be read by this account: its permissions do not include it. $($_.Exception.Message)" }
     $prefix = $CCFChain.MachineKeyPrefix
@@ -554,9 +551,7 @@ function Write-CCFChainKeyFile {
     param([string]$Path, [System.Security.Principal.SecurityIdentifier[]]$Readers)
 
     $CCFChain = $script:CCFChain
-    Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
-    # Looked up by name: in Windows PowerShell the type is only there once its assembly is loaded.
-    $dpapi = 'System.Security.Cryptography.ProtectedData' -as [type]
+    $dpapi = [System.Security.Cryptography.ProtectedData]
     $key = New-Object byte[] 32
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     try {
