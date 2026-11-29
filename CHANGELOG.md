@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-11-29
+
+### Removed
+- **Windows PowerShell 5.1 is no longer supported.** The manifest requires PowerShell 7.0 and the Core edition
+  (`PowerShellVersion = '7.0'`, `CompatiblePSEditions = @('Core')`). Code paths and comments that only existed for
+  5.1 were removed; the module behaves the same on PowerShell 7.
+
+### Changed
+- The CI runs the same checks as HermesConsoleUI and ThemisRules: the whole suite on Windows, the tests tagged
+  `CrossPlatform` on Linux and macOS, the package as an artifact, a package check and an install check, with
+  pinned and cached Pester and PSScriptAnalyzer versions.
+- `build.ps1` has `-TestResultPath`, which writes the Pester results as NUnit XML.
+- Module state is kept in five groups (from 2.3.0), and the test files carry the `CrossPlatform`, `Slow`, `Disk`
+  and `EventLog` tags.
+
 ## [2.3.0] - 2026-11-27
 
 ### Changed
