@@ -15,40 +15,40 @@
     }
 
     Context "Redaction in the log file" {
-        It "redacts key=value secrets" {
+        It "redacts key=value secrets" -Tag 'Slow', 'Disk' {
             Write-CCFLogInfo "login user=admin password=SuperSecret123! ($runId)"
             $line = Get-LastLine $sessionPath
             $line | Should -Match "\[REDACTED\]"
             $line | Should -Not -Match "SuperSecret123"
         }
 
-        It "redacts high-entropy tokens" {
+        It "redacts high-entropy tokens" -Tag 'Slow', 'Disk' {
             Write-CCFLogInfo "key Xk9fQ2mLp7RtZ4vNw8Bc ($runId)"
             $line = Get-LastLine $sessionPath
             $line | Should -Match "REDACTED-ENTROPY"
             $line | Should -Not -Match "Xk9fQ2mLp7"
         }
 
-        It "keeps the old (message, data) positional form working" {
+        It "keeps the old (message, data) positional form working" -Tag 'Slow', 'Disk' {
             { Write-CCFLogWarn "positional ($runId)" @{ port = 8080 } } | Should -Not -Throw
             Get-LastLine $sessionPath | Should -Match "positional \($runId\)"
         }
     }
 
     Context "Security and audit records" {
-        It "routes security records to CCF_Security.log" {
+        It "routes security records to CCF_Security.log" -Tag 'Slow', 'Disk' {
             Write-CCFSecurityRecord -Type "SQLInjection" -Source "10.0.0.5" -Payload "id=1' OR '1'='1" -Metadata @{ run = $runId }
             Get-LastLine (Join-Path $logDir "CCF_Security.log") | Should -Match "SQLInjection from 10\.0\.0\.5"
         }
 
-        It "routes audit records to CCF_Audit.log" {
+        It "routes audit records to CCF_Audit.log" -Tag 'Slow', 'Disk' {
             Write-CCFAuditRecord -Action "FileDeletion" -User "audit-$runId" -Resource "db.bak"
             Get-LastLine (Join-Path $logDir "CCF_Audit.log") | Should -Match "audit-$runId FileDeletion db\.bak"
         }
     }
 
     Context "JSON output" {
-        It "writes one JSON object per line when -JsonOutput is set" {
+        It "writes one JSON object per line when -JsonOutput is set" -Tag 'Slow', 'Disk' {
             $jsonLog = "CCF_Test_${runId}_json.log"
             Initialize-CCFLogger -FileName $jsonLog -JsonOutput
             try {
@@ -64,7 +64,7 @@
     }
 
     Context "Log maintenance" {
-        It "zips and deletes logs older than the retention period" {
+        It "zips and deletes logs older than the retention period" -Tag 'Slow', 'Disk' {
             $old = Join-Path $logDir "CCF_Test_${runId}_old.log.1"
             "old data" | Out-File $old
             (Get-Item $old).LastWriteTime = (Get-Date).AddDays(-10)

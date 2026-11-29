@@ -5,7 +5,7 @@
 }
 
 Describe 'Docs/API-Reference.md' {
-    It 'documents every function and alias (regenerate with Docs/New-ApiReference.ps1)' {
+    It 'documents every function and alias (regenerate with Docs/New-ApiReference.ps1)' -Tag 'CrossPlatform' {
         $names = @($manifest.FunctionsToExport + $manifest.AliasesToExport)
         @($names | Where-Object { $reference -notmatch [regex]::Escape("``$_``") }) -join ', ' | Should -BeNullOrEmpty
     }

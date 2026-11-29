@@ -45,7 +45,7 @@ Describe 'Comment-based help for <Name>' -ForEach $commands {
         $parameters = @($command.Parameters.Keys | Where-Object { $_ -notin $commonParameters })
     }
 
-    It 'is an advanced function with complete help' {
+    It 'is an advanced function with complete help' -Tag 'CrossPlatform' {
         $missing = @(
             if (-not $help.Synopsis -or $help.Synopsis -match "^\s*$([regex]::Escape($Name))\s") { 'no synopsis' }
             if (($help.Description.Text -join ' ').Trim().Length -le 40) { 'description of 40 characters or less' }
@@ -61,7 +61,7 @@ Describe 'Comment-based help for <Name>' -ForEach $commands {
 }
 
 Describe 'PSScriptAnalyzer: <Name>' -ForEach $sourceFiles {
-    It 'has no findings with the repository settings' {
+    It 'has no findings with the repository settings' -Tag 'CrossPlatform' {
         # PSScriptAnalyzer sometimes throws a NullReferenceException while it loads its rules (the
         # message depends on the Windows language); the same call succeeds when repeated, so it
         # gets up to three attempts.
@@ -79,24 +79,24 @@ Describe 'Changelog' {
         $changelogPath = Join-Path $repoRoot 'CHANGELOG.md'
     }
 
-    It 'exists at the repository root' {
+    It 'exists at the repository root' -Tag 'CrossPlatform' {
         $changelogPath | Should -Exist
     }
 
-    It 'follows Keep a Changelog' {
+    It 'follows Keep a Changelog' -Tag 'CrossPlatform' {
         $text = Get-Content -LiteralPath $changelogPath -Raw -Encoding UTF8
         $text | Should -Match 'keepachangelog\.com'
         $text | Should -Match '(?m)^## \[Unreleased\]'
     }
 
-    It 'has an entry for the manifest version' {
+    It 'has an entry for the manifest version' -Tag 'CrossPlatform' {
         $text = Get-Content -LiteralPath $changelogPath -Raw -Encoding UTF8
         $text | Should -Match "(?m)^## \[$([regex]::Escape($manifest.ModuleVersion))\]"
     }
 }
 
 Describe 'Manifest' {
-    It 'has the metadata the PowerShell Gallery shows' {
+    It 'has the metadata the PowerShell Gallery shows' -Tag 'CrossPlatform' {
         $manifest.Author | Should -Not -BeNullOrEmpty
         $manifest.Description.Length | Should -BeGreaterThan 40
         $manifest.PrivateData.PSData.LicenseUri | Should -Match '^https://'
@@ -104,20 +104,19 @@ Describe 'Manifest' {
         $manifest.PrivateData.PSData.Tags | Should -Not -BeNullOrEmpty
     }
 
-    It 'supports Windows PowerShell 5.1 and PowerShell 7' {
-        [version]$manifest.PowerShellVersion | Should -Be ([version]'5.1')
-        $manifest.CompatiblePSEditions | Should -Contain 'Desktop'
-        $manifest.CompatiblePSEditions | Should -Contain 'Core'
+    It 'requires PowerShell 7 and runs on the Core edition only' -Tag 'CrossPlatform' {
+        [version]$manifest.PowerShellVersion | Should -Be ([version]'7.0')
+        @($manifest.CompatiblePSEditions) | Should -Be @('Core')
     }
 
-    It 'lists exports explicitly, without wildcards' {
+    It 'lists exports explicitly, without wildcards' -Tag 'CrossPlatform' {
         foreach ($key in 'FunctionsToExport', 'CmdletsToExport', 'VariablesToExport', 'AliasesToExport') {
             $manifest.Keys | Should -Contain $key
             @($manifest[$key]) -join ',' | Should -Not -Match '\*'
         }
     }
 
-    It 'exports exactly the functions and aliases it lists' {
+    It 'exports exactly the functions and aliases it lists' -Tag 'CrossPlatform' {
         $module = Get-Module $moduleName
         (@($module.ExportedFunctions.Keys | Sort-Object) -join ',') | Should -BeExactly (@($manifest.FunctionsToExport | Sort-Object) -join ',')
         (@($module.ExportedAliases.Keys | Sort-Object) -join ',') | Should -BeExactly (@($manifest.AliasesToExport | Sort-Object) -join ',')

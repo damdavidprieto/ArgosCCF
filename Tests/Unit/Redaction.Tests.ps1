@@ -28,22 +28,22 @@ Describe 'Known formats' {
         @{ Case = 'a Slack token'; Text = 'xoxb-123456789012-abcdefghij'; Secret = 'xoxb-1234'; Expected = '[REDACTED]' }
         @{ Case = 'a Stripe key'; Text = 'key sk_live_abcdefghijklmnop1234'; Secret = 'sk_live_'; Expected = 'key [REDACTED]' }
         @{ Case = 'a private key block'; Text = "x`n-----BEGIN RSA PRIVATE KEY-----`nMIIEowIBAAKCAQEA7bq`n-----END RSA PRIVATE KEY-----`ny"; Secret = 'MIIEow'; Expected = "x`n[REDACTED-PRIVATE-KEY]`ny" }
-    ) {
+    ) -Tag 'CrossPlatform' {
         $result = Protect-CCFSensitiveData -InputData $Text
         $result | Should -Not -BeLike "*$Secret*"
         $result | Should -BeExactly $Expected
     }
 
-    It 'redacts a JSON web token after Authorization: Bearer' {
+    It 'redacts a JSON web token after Authorization: Bearer' -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData "Authorization: Bearer $jwt" | Should -BeExactly 'Authorization: Bearer [REDACTED]'
         Protect-CCFSensitiveData "id_token $jwt" | Should -BeExactly 'id_token [REDACTED]'
     }
 
-    It 'redacts random-looking words and keeps the punctuation around them' {
+    It 'redacts random-looking words and keeps the punctuation around them' -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData 'key (Xk9fQ2mLp7RtZ4vNw8Bc).' | Should -BeExactly 'key ([REDACTED-ENTROPY]).'
     }
 
-    It 'checks long text too' {
+    It 'checks long text too' -Tag 'CrossPlatform' {
         $long = ('x' * 3000) + ' password=hunter2x Xk9fQ2mLp7RtZ4vNw8Bc'
         $result = Protect-CCFSensitiveData $long
         $result | Should -Not -Match 'hunter2x|Xk9fQ2'
@@ -82,13 +82,13 @@ Describe 'Command lines' {
         @{ Text = "ConvertTo-SecureString 'Zanahoria9' -AsPlainText -Force"; Expected = 'ConvertTo-SecureString [REDACTED] -AsPlainText -Force' }
         @{ Text = 'ConvertTo-SecureString -AsPlainText -Force -String Zanahoria9'; Expected = 'ConvertTo-SecureString -AsPlainText -Force -String [REDACTED]' }
         @{ Text = "'Zanahoria9' | ConvertTo-SecureString -AsPlainText"; Expected = '[REDACTED] | ConvertTo-SecureString -AsPlainText' }
-    ) {
+    ) -Tag 'CrossPlatform' {
         $result = Protect-CCFSensitiveData -InputData $Text
         $result | Should -Not -Match 'Zanahoria9'
         $result | Should -BeExactly $Expected
     }
 
-    It 'redacts a quoted curl user' {
+    It 'redacts a quoted curl user' -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData 'curl -u "juan:Zanahoria9 z" https://h.example' | Should -Not -Match 'Zanahoria9'
         Protect-CCFSensitiveData "curl --user='juan:Zanahoria9' https://h.example" | Should -Not -Match 'Zanahoria9'
     }
@@ -112,11 +112,11 @@ Describe 'Command lines' {
         @{ Text = 'grep -e abcdefgh file' }
         @{ Text = 'powershell -ExecutionPolicy Bypass -File C:\x.ps1' }
         @{ Text = 'C:\Windows\System32\consent.exe 10356 1194 00000214461F8550' }
-    ) {
+    ) -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData -InputData $Text | Should -BeExactly $Text
     }
 
-    It 'replaces an encoded command by the same fingerprint every time' {
+    It 'replaces an encoded command by the same fingerprint every time' -Tag 'CrossPlatform' {
         $a = Protect-CCFSensitiveData '"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -EncodedCommand dwBoAG8AYQBtAGkAIAAvAGEAbABsAA=='
         $b = Protect-CCFSensitiveData 'powershell.exe -enc dwBoAG8AYQBtAGkAIAAvAGEAbABsAA=='
         $a | Should -Match '-EncodedCommand \[ENCODED [0-9a-f]{8} 32 chars\]$'
@@ -125,7 +125,7 @@ Describe 'Command lines' {
         Protect-CCFSensitiveData 'pwsh -e dwBoAG8AYQBtAGkAIAAvAGMA' | Should -Not -Match ([regex]::Match($a, '[0-9a-f]{8}').Value)
     }
 
-    It 'stays fast on a long line' {
+    It 'stays fast on a long line' -Tag 'CrossPlatform' {
         $text = 'schtasks ' + ('C:\Windows\System32\cmd.exe /c algo -p -u /p --x ' * 60)
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         Protect-CCFSensitiveData $text | Should -Not -Match 'could not be checked'
@@ -143,11 +143,11 @@ Describe 'XML and Spanish keys' {
         @{ Text = "CONTRASE$([char]0xD1)A=Zanahoria9"; Expected = "CONTRASE$([char]0xD1)A=[REDACTED]" }
         @{ Text = 'clave: Zanahoria9'; Expected = 'clave: [REDACTED]' }
         @{ Text = "clave='casa grande'"; Expected = "clave='[REDACTED]'" }
-    ) {
+    ) -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData -InputData $Text | Should -BeExactly $Expected
     }
 
-    It 'redacts object keys in Spanish' {
+    It 'redacts object keys in Spanish' -Tag 'CrossPlatform' {
         $r = Protect-CCFSensitiveData @{ "Contrase$([char]0xF1)a" = 'Zanahoria9'; Clave = 'Zanahoria9'; Enclave = 'x' }
         $r["Contrase$([char]0xF1)a"] | Should -Be '[REDACTED]'
         $r.Clave | Should -Be '[REDACTED]'
@@ -159,16 +159,16 @@ Describe 'XML and Spanish keys' {
         @{ Text = "la contrase$([char]0xF1)a es Zanahoria9, cambiala"; Expected = "la contrase$([char]0xF1)a es [REDACTED], cambiala" }
         @{ Text = 'la clave era "mi casa"'; Expected = 'la clave era [REDACTED]' }
         @{ Text = 'Your PIN is 4821'; Expected = 'Your PIN is [REDACTED]' }
-    ) {
+    ) -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData -InputData $Text | Should -BeExactly $Expected
     }
 
     It 'keeps <Text>' -TestCases @(@{ Text = 'secretary=Ana' }, @{ Text = 'pass=3 fail=0' }, @{ Text = '<name>Ana</name>' }, @{ Text = 'enclave: x' },
-        @{ Text = 'the password is incorrect' }, @{ Text = 'la contrasena es obligatoria' }, @{ Text = 'palabra clave: seguridad' }, @{ Text = 'quien tenga su clave: webs falsas' }) {
+        @{ Text = 'the password is incorrect' }, @{ Text = 'la contrasena es obligatoria' }, @{ Text = 'palabra clave: seguridad' }, @{ Text = 'quien tenga su clave: webs falsas' }) -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData -InputData $Text | Should -BeExactly $Text
     }
 
-    It 'still redacts pass with a real value' {
+    It 'still redacts pass with a real value' -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData 'pass=1234' | Should -BeExactly 'pass=[REDACTED]'
     }
 }
@@ -196,7 +196,7 @@ Describe 'Values that are not secrets' {
         @{ Case = 'a long function name'; Text = 'function Get-ChAdminState2a3b4c5d6e7f([datetime]$Start)' }
         @{ Case = 'a Store app package'; Text = '"bundleId":"MSTeams_8wekyb3d8bbwe!MSTeams"' }
         @{ Case = 'words and a commit hash'; Text = 'code-stable-e4c7e7b1d6d060162f4aa7f8225271b67ce1df75.exe' }
-    ) {
+    ) -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData -InputData $Text | Should -BeExactly $Text
     }
 
@@ -211,11 +211,11 @@ Describe 'Values that are not secrets' {
         @{ Text = 'password=Read-Zanahoria9' }
         @{ Text = 'password=(Zanahoria9' }
         @{ Text = 'token xQ9zRtYpLm3NbVcXzK7-a1b2c3d4' }
-    ) {
+    ) -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData -InputData $Text | Should -Match 'REDACTED'
     }
 
-    It 'keeps the metadata of a secret in data, not the secret' {
+    It 'keeps the metadata of a secret in data, not the secret' -Tag 'CrossPlatform' {
         $r = Protect-CCFSensitiveData @{ MinimumPasswordLength = 7; Password = 'Zanahoria9'; SignatureVersion = '1.2'; RequestSignature = 'abc' }
         $r.MinimumPasswordLength | Should -Be 7
         $r.SignatureVersion | Should -Be '1.2'
@@ -223,7 +223,7 @@ Describe 'Values that are not secrets' {
         $r.RequestSignature | Should -Be '[REDACTED]'
     }
 
-    It 'fingerprints -EncodedCommand in a command line inside JSON' {
+    It 'fingerprints -EncodedCommand in a command line inside JSON' -Tag 'CrossPlatform' {
         Protect-CCFSensitiveData 'C:\x\pwsh.exe\" -NoProfile -EncodedCommand ZQBjAGgAbwAgAGgAbwBsAGEA\"' | Should -Match '-EncodedCommand \[ENCODED [0-9a-f]{8} 24 chars\]\\"$'
     }
 }
@@ -239,13 +239,13 @@ Describe 'Test-CCFEntropyContent' {
         @{ String = 'Win32_OperatingSystem'; Expected = $false }
         @{ String = 'my-very-long-storage-container-2026'; Expected = $false }
         @{ String = 'short1A'; Expected = $false }
-    ) {
+    ) -Tag 'CrossPlatform' {
         Test-CCFEntropyContent -String $String | Should -Be $Expected
     }
 }
 
 Describe 'Data objects' {
-    It 'redacts values whose key names a secret, and keeps true/false values' {
+    It 'redacts values whose key names a secret, and keeps true/false values' -Tag 'CrossPlatform' {
         $result = Protect-CCFSensitiveData @{ User = 'bob'; ApiKey = 'abc'; PasswordExpired = $true; SessionId = 42 }
         $result.User | Should -Be 'bob'
         $result.ApiKey | Should -Be '[REDACTED]'
@@ -253,7 +253,7 @@ Describe 'Data objects' {
         $result.SessionId | Should -Be '[REDACTED]'
     }
 
-    It 'keeps arrays as arrays, including one-item and empty arrays, and checks their items' {
+    It 'keeps arrays as arrays, including one-item and empty arrays, and checks their items' -Tag 'CrossPlatform' {
         $result = Protect-CCFSensitiveData @{ One = @('token=abc123'); Two = @('a', 'pwd=abcd'); Empty = @() }
         , $result.One | Should -BeOfType [object[]]
         $result.One[0] | Should -Be 'token=[REDACTED]'
@@ -261,13 +261,13 @@ Describe 'Data objects' {
         $result.Empty.Count | Should -Be 0
     }
 
-    It 'returns an array for an array input' {
+    It 'returns an array for an array input' -Tag 'CrossPlatform' {
         $result = Protect-CCFSensitiveData -InputData @('x', 'password=abcd')
         $result.Count | Should -Be 2
         $result[1] | Should -Be 'password=[REDACTED]'
     }
 
-    It 'keeps only the user name of credentials and redacts SecureString values' {
+    It 'keeps only the user name of credentials and redacts SecureString values' -Tag 'CrossPlatform' {
         $secure = ConvertTo-SecureString 'Plain!Pw9' -AsPlainText -Force
         $result = Protect-CCFSensitiveData @{ Cred = [pscredential]::new('bob', $secure); Net = [System.Net.NetworkCredential]::new('ann', 'Plain!Pw9'); Secure = $secure }
         $result.Cred.UserName | Should -Be 'bob'
@@ -277,27 +277,27 @@ Describe 'Data objects' {
         ($result | ConvertTo-Json -Depth 5) | Should -Not -Match 'Plain!Pw9'
     }
 
-    It 'writes other objects as their redacted text instead of serializing their properties' {
+    It 'writes other objects as their redacted text instead of serializing their properties' -Tag 'CrossPlatform' {
         $object = [System.Uri]'https://admin:S3cretPw@host.example.com/'
         Protect-CCFSensitiveData @{ Target = $object } | ForEach-Object { $_.Target } | Should -Be 'https://admin:[REDACTED]@host.example.com/'
     }
 
-    It 'redacts pipeline input item by item' {
+    It 'redacts pipeline input item by item' -Tag 'CrossPlatform' {
         @('pwd=abcd', 'fine') | Protect-CCFSensitiveData | Should -Be @('pwd=[REDACTED]', 'fine')
     }
 
-    It 'redacts the properties of a custom object' {
+    It 'redacts the properties of a custom object' -Tag 'CrossPlatform' {
         $result = Protect-CCFSensitiveData ([pscustomobject]@{ User = 'bob'; Secret = 'A1b2C3d4_E5f6G7h8' })
         $result.User | Should -Be 'bob'
         $result.Secret | Should -Be '[REDACTED]'
     }
 
-    It 'stops at the depth limit' {
+    It 'stops at the depth limit' -Tag 'CrossPlatform' {
         $result = Protect-CCFSensitiveData @{ n = @{ n = @{ n = @{ n = @{ n = @{ n = 'Limit' } } } } } }
         $result.n.n.n.n.n.n | Should -Be '[DEPTH-LIMIT]'
     }
 
-    It 'does not modify the input' {
+    It 'does not modify the input' -Tag 'CrossPlatform' {
         $data = @{ Password = 'abcd' }
         $null = Protect-CCFSensitiveData $data
         $data.Password | Should -Be 'abcd'
@@ -307,38 +307,38 @@ Describe 'Data objects' {
 Describe 'Register-CCFSecret' {
     AfterEach { Unregister-CCFSecret -All }
 
-    It 'redacts a registered value in any format, and its URL-encoded form' {
+    It 'redacts a registered value in any format, and its URL-encoded form' -Tag 'CrossPlatform' {
         Register-CCFSecret -Value 'p@ss word/1'
         Protect-CCFSensitiveData 'said p@ss word/1, sent p%40ss%20word%2F1' | Should -BeExactly 'said [REDACTED], sent [REDACTED]'
     }
 
-    It 'registers the password of a credential and of a SecureString' {
+    It 'registers the password of a credential and of a SecureString' -Tag 'CrossPlatform' {
         Register-CCFSecret -Credential ([pscredential]::new('bob', (ConvertTo-SecureString 'Verano2026' -AsPlainText -Force)))
         Register-CCFSecret -SecureString (ConvertTo-SecureString 'Invierno2027' -AsPlainText -Force)
         Protect-CCFSensitiveData 'bob used Verano2026 then Invierno2027' | Should -BeExactly 'bob used [REDACTED] then [REDACTED]'
     }
 
-    It 'redacts the longer of two overlapping values whole' {
+    It 'redacts the longer of two overlapping values whole' -Tag 'CrossPlatform' {
         Register-CCFSecret -Value 'abcd', 'abcdefgh'
         Protect-CCFSensitiveData 'x abcdefgh y' | Should -BeExactly 'x [REDACTED] y'
     }
 
-    It 'treats regular expression characters literally' {
+    It 'treats regular expression characters literally' -Tag 'CrossPlatform' {
         Register-CCFSecret -Value 'a.b*c+d'
         Protect-CCFSensitiveData 'aXbbbcd and a.b*c+d' | Should -BeExactly 'aXbbbcd and [REDACTED]'
     }
 
-    It 'refuses values shorter than 4 characters' {
+    It 'refuses values shorter than 4 characters' -Tag 'CrossPlatform' {
         { Register-CCFSecret -Value 'abc' } | Should -Throw
     }
 
-    It 'stops redacting a value after Unregister-CCFSecret' {
+    It 'stops redacting a value after Unregister-CCFSecret' -Tag 'CrossPlatform' {
         Register-CCFSecret -Value 'Verano2026'
         Unregister-CCFSecret -Value 'Verano2026'
         Protect-CCFSensitiveData 'Verano2026' | Should -BeExactly 'Verano2026'
     }
 
-    It 'applies to log entries' {
+    It 'applies to log entries' -Tag 'Slow', 'Disk' {
         Mock -ModuleName ArgosCCF Write-Host { }
         Register-CCFSecret -Value 'Verano2026'
         $entries = [System.Collections.Generic.List[object]]::new()
@@ -354,12 +354,12 @@ Describe 'Redaction patterns' {
         Get-CCFRedactionPattern -Source Custom | Unregister-CCFRedactionPattern
     }
 
-    It 'applies a custom pattern, with named groups in the replacement' {
+    It 'applies a custom pattern, with named groups in the replacement' -Tag 'CrossPlatform' {
         Register-CCFRedactionPattern -Name 'ContosoKey' -Pattern '\bCTS-(?<id>[0-9A-F]{4})[0-9A-F]{20}\b' -Replacement 'CTS-${id}-[REDACTED]'
         Protect-CCFSensitiveData 'key CTS-0123456789ABCDEF01234567 used' | Should -BeExactly 'key CTS-0123-[REDACTED] used'
     }
 
-    It 'lists the rules in the order they are applied' {
+    It 'lists the rules in the order they are applied' -Tag 'CrossPlatform' {
         Register-CCFRedactionPattern -Name 'Mine' -Pattern 'zzz'
         $names = @(Get-CCFRedactionPattern).Name
         $names[0] | Should -Be 'RegisteredSecret'
@@ -368,14 +368,14 @@ Describe 'Redaction patterns' {
         $names[-1] | Should -Be 'Entropy'
     }
 
-    It 'refuses invalid patterns and built-in names' {
+    It 'refuses invalid patterns and built-in names' -Tag 'CrossPlatform' {
         { Register-CCFRedactionPattern -Name 'Bad' -Pattern '(' } | Should -Throw '*not a valid regular expression*'
         { Register-CCFRedactionPattern -Name 'GitHubToken' -Pattern 'x' } | Should -Throw '*built-in*'
         { Register-CCFRedactionPattern -Name 'bad name' -Pattern 'x' } | Should -Throw
         { Unregister-CCFRedactionPattern -Name 'GitHubToken' -ErrorAction Stop } | Should -Throw '*built-in*'
     }
 
-    It 'fails closed when a pattern runs out of time' {
+    It 'fails closed when a pattern runs out of time' -Tag 'CrossPlatform' {
         Register-CCFRedactionPattern -Name 'Slow' -Pattern '^(a+)+$'
         $result = Protect-CCFSensitiveData (('a' * 40) + '! password=hunter2x')
         $result | Should -BeExactly '[REDACTED: the text could not be checked for secrets]'
@@ -397,7 +397,7 @@ Describe 'Protect-CCFLogFile' {
         )
     }
 
-    It 'writes a redacted copy next to the file and reports the redactions' {
+    It 'writes a redacted copy next to the file and reports the redactions' -Tag 'Slow', 'Disk' {
         $result = Protect-CCFLogFile -Path $file
         $result.Destination | Should -Be (Join-Path $folder 'transcript.redacted.txt')
         $result.Redactions | Should -Be 2
@@ -405,7 +405,7 @@ Describe 'Protect-CCFLogFile' {
         Get-Content $file | Should -Contain 'Connecting with password=hunter2x'
     }
 
-    It 'does not overwrite without -Force, and overwrites the original only when asked' {
+    It 'does not overwrite without -Force, and overwrites the original only when asked' -Tag 'Slow', 'Disk' {
         $null = Protect-CCFLogFile -Path $file
         { Protect-CCFLogFile -Path $file -ErrorAction Stop } | Should -Throw '*already exists*'
         $result = Protect-CCFLogFile -Path $file -Destination $file -Force
@@ -413,17 +413,17 @@ Describe 'Protect-CCFLogFile' {
         Get-Content $file -Raw | Should -Not -Match 'hunter2x'
     }
 
-    It 'writes nothing with -WhatIf' {
+    It 'writes nothing with -WhatIf' -Tag 'Slow', 'Disk' {
         Protect-CCFLogFile -Path $file -WhatIf
         Join-Path $folder 'transcript.redacted.txt' | Should -Not -Exist
     }
 
-    It 'accepts Get-ChildItem output from the pipeline' {
+    It 'accepts Get-ChildItem output from the pipeline' -Tag 'Slow', 'Disk' {
         $results = @(Get-ChildItem -Path $folder -Filter *.txt | Protect-CCFLogFile)
         $results.Count | Should -Be 1
     }
 
-    It 'reports a missing file' {
+    It 'reports a missing file' -Tag 'Slow', 'Disk' {
         { Protect-CCFLogFile -Path (Join-Path $folder 'missing.txt') -ErrorAction Stop } | Should -Throw '*not found*'
     }
 }

@@ -41,7 +41,7 @@ Describe 'Chain signed with a key' -Skip:($IsLinux -or $IsMacOS) {
         $null = New-CCFChainKey -Path $keyFile
     }
 
-    It 'signs every line, and the log is checked only with the key' {
+    It 'signs every line, and the log is checked only with the key' -Tag 'Slow', 'Disk' {
         $log = New-AuditLog 'signed' -Options @{ ChainKeyPath = $keyFile }
         Get-Content $log | Should -Match ' #mac=[0-9a-f]{64}$'
         InModuleScope ArgosCCF { $script:CCFChain.Key = $null }
@@ -53,7 +53,7 @@ Describe 'Chain signed with a key' -Skip:($IsLinux -or $IsMacOS) {
         $with.KeyedEntries | Should -Be 3
     }
 
-    It 'finds a log rewritten by someone without the key' {
+    It 'finds a log rewritten by someone without the key' -Tag 'Slow', 'Disk' {
         $log = New-AuditLog 'rewritten' -Options @{ ChainKeyPath = $keyFile }
         Set-PlainChain $log
         # Without the key the forged log looks consistent; with it, it does not.
@@ -64,7 +64,7 @@ Describe 'Chain signed with a key' -Skip:($IsLinux -or $IsMacOS) {
         $r.Reason | Should -Match 'not signed'
     }
 
-    It 'finds an unsigned line after signed ones, and a signed line changed' {
+    It 'finds an unsigned line after signed ones, and a signed line changed' -Tag 'Slow', 'Disk' {
         $log = New-AuditLog 'appended' -Options @{ ChainKeyPath = $keyFile }
         InModuleScope ArgosCCF -Parameters @{ Log = $log } {
             param($Log)
@@ -77,7 +77,7 @@ Describe 'Chain signed with a key' -Skip:($IsLinux -or $IsMacOS) {
         (Test-CCFLogChain -Path $log -ChainKeyPath $keyFile).BrokenAt | Should -Match ':2$'
     }
 
-    It 'keeps signing across rotation and retention' {
+    It 'keeps signing across rotation and retention' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'signed-rotation'
         Initialize-CCFLogger -Path $folder -Chain Audit -ChainKeyPath $keyFile -MaxMB 1 -MaxRolling 2
         $pad = 'x' * 300000
@@ -91,7 +91,7 @@ Describe 'Chain signed with a key' -Skip:($IsLinux -or $IsMacOS) {
         $r.KeyedEntries | Should -Be $r.Entries
     }
 
-    It 'does not accept an unsigned line that claims earlier lines were archived' {
+    It 'does not accept an unsigned line that claims earlier lines were archived' -Tag 'Slow', 'Disk' {
         $log = New-AuditLog 'fake-archive' -Options @{ ChainKeyPath = $keyFile }
         $lines = @(Get-Content $log)
         $hash = [regex]::Match($lines[0], '#mac=([0-9a-f]{64})').Groups[1].Value
@@ -100,7 +100,7 @@ Describe 'Chain signed with a key' -Skip:($IsLinux -or $IsMacOS) {
         (Test-CCFLogChain -Path $log -IncludeRotated -ChainKeyPath $keyFile).Valid | Should -BeFalse
     }
 
-    It 'keeps the copies of a signed log when the session has no key, and checks the signature in Test-CCFHealth' {
+    It 'keeps the copies of a signed log when the session has no key, and checks the signature in Test-CCFHealth' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'signed-retention'
         Initialize-CCFLogger -Path $folder -Chain Audit -ChainKeyPath $keyFile -MaxMB 1 -MaxRolling 2
         $pad = 'x' * 300000
@@ -119,7 +119,7 @@ Describe 'Chain signed with a key' -Skip:($IsLinux -or $IsMacOS) {
         (Test-CCFHealth -VerifyChain).Status | Should -Be 'DEGRADED'
     }
 
-    It 'does not replace a key unless told to, and says when the key cannot be read' {
+    It 'does not replace a key unless told to, and says when the key cannot be read' -Tag 'Slow', 'Disk' {
         { New-CCFChainKey -Path $keyFile } | Should -Throw '*already exists*'
         $broken = Join-Path $TestDrive 'keys\broken.key'
         [System.IO.File]::WriteAllBytes($broken, [byte[]](1..40))
@@ -130,7 +130,7 @@ Describe 'Chain signed with a key' -Skip:($IsLinux -or $IsMacOS) {
 }
 
 Describe 'Checks in one step' {
-    It 'reads the anchors of the file from the event log' -Skip:($IsLinux -or $IsMacOS) {
+    It 'reads the anchors of the file from the event log' -Skip:($IsLinux -or $IsMacOS) -Tag 'Slow', 'EventLog' {
         $log = New-AuditLog 'anchors'
         $head = Get-CCFLogChainHead -Path $log
         Mock -ModuleName ArgosCCF Get-CCFChainAnchor { [pscustomobject]@{ File = 'CCF_Audit.log'; Category = 'Audit'; Hash = $head; ChainId = ''; Time = [datetime]::UtcNow } }.GetNewClosure()
@@ -142,7 +142,7 @@ Describe 'Checks in one step' {
         (Test-CCFLogChain -Path $log -EventLogSource 'ArgosCCF Tests').MissingHashes | Should -Be ('ef' * 32)
     }
 
-    It 'checks the chained logs in Test-CCFHealth -VerifyChain' {
+    It 'checks the chained logs in Test-CCFHealth -VerifyChain' -Tag 'Slow', 'Disk' {
         $log = New-AuditLog 'health'
         $check = (Test-CCFHealth -VerifyChain).Checks | Where-Object { $_.Target -eq 'Chain:Audit' }
         $check.Pass | Should -BeTrue
@@ -155,7 +155,7 @@ Describe 'Checks in one step' {
 }
 
 Describe 'Who wrote each line' {
-    It 'adds the account, elevation and process to text and JSON lines, inside the chain' {
+    It 'adds the account, elevation and process to text and JSON lines, inside the chain' -Tag 'Slow', 'Disk' {
         $log = New-AuditLog 'writer' -Options @{ WriterInfo = $true }
         $line = (Get-Content $log)[0]
         $line | Should -Match " #by=[^ ;]+;(elevated|standard);pid=$PID #chain="
@@ -169,14 +169,14 @@ Describe 'Who wrote each line' {
         $entry.Writer.User | Should -Not -BeNullOrEmpty
     }
 
-    It 'writes nothing about the writer unless asked' {
+    It 'writes nothing about the writer unless asked' -Tag 'CrossPlatform' {
         $log = New-AuditLog 'no-writer' -Count 1
         Get-Content $log | Should -Not -Match '#by='
     }
 }
 
 Describe 'Clock warnings' {
-    It 'reports a line earlier than the one before, without making the log invalid' {
+    It 'reports a line earlier than the one before, without making the log invalid' -Tag 'Slow', 'Disk' {
         $log = Join-Path $TestDrive 'clock\CCF_Audit.log'
         $null = New-Item -ItemType Directory -Path (Split-Path $log) -Force
         InModuleScope ArgosCCF -Parameters @{ Log = $log } {
@@ -194,7 +194,7 @@ Describe 'Clock warnings' {
 }
 
 Describe 'Evidence package' {
-    It 'packs the log, its copies and the check, with the hash of every file' {
+    It 'packs the log, its copies and the check, with the hash of every file' -Tag 'Slow', 'Disk' {
         $log = New-AuditLog 'evidence'
         $zip = Join-Path $TestDrive 'out\evidence.zip'
         $r = Export-CCFEvidence -Path $log -Destination $zip
@@ -211,7 +211,7 @@ Describe 'Evidence package' {
         { Export-CCFEvidence -Path $log -Destination $zip } | Should -Throw '*already exists*'
     }
 
-    It 'says when a log does not check out, and includes the anchors' -Skip:($IsLinux -or $IsMacOS) {
+    It 'says when a log does not check out, and includes the anchors' -Skip:($IsLinux -or $IsMacOS) -Tag 'Slow', 'EventLog', 'Disk' {
         $log = New-AuditLog 'evidence-bad'
         $head = Get-CCFLogChainHead -Path $log
         Mock -ModuleName ArgosCCF Get-CCFChainAnchor { [pscustomobject]@{ File = 'CCF_Audit.log'; Category = 'Audit'; Hash = $head; ChainId = ''; Time = [datetime]::UtcNow } }.GetNewClosure()
@@ -228,14 +228,14 @@ Describe 'Evidence package' {
 }
 
 Describe 'Cheaper writes' {
-    It 'keeps the lock of each file open' -Skip:($IsLinux -or $IsMacOS) {
+    It 'keeps the lock of each file open' -Skip:($IsLinux -or $IsMacOS) -Tag 'Slow', 'Disk' {
         InModuleScope ArgosCCF -Parameters @{ Log = (Join-Path $TestDrive 'lock.log') } {
             param($Log)
             [object]::ReferenceEquals((Get-CCFFileMutex -Path $Log), (Get-CCFFileMutex -Path $Log)) | Should -BeTrue
         }
     }
 
-    It 'finds the last hash also after a line longer than the first piece read' {
+    It 'finds the last hash also after a line longer than the first piece read' -Tag 'Slow', 'Disk' {
         $log = New-AuditLog 'long-line' -Count 1
         Write-CCFAuditRecord -Action ('word ' * 3000) -User 'u'
         Write-CCFAuditRecord -Action 'After' -User 'u'
@@ -246,7 +246,7 @@ Describe 'Cheaper writes' {
         Get-CCFLogChainHead -Path $log | Should -Be $r.LastHash
     }
 
-    It 'writes nothing to the console with -NoConsole' {
+    It 'writes nothing to the console with -NoConsole' -Tag 'Slow', 'Disk' {
         Initialize-CCFLogger -Path (Join-Path $TestDrive 'quiet') -NoConsole
         Write-CCFLogInfo 'quiet'
         Should -Invoke -ModuleName ArgosCCF Write-Host -Times 0 -Exactly

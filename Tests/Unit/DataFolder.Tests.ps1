@@ -17,12 +17,12 @@ AfterAll {
 }
 
 Describe 'Data folder' {
-    It 'uses $env:CCF_DATA_PATH for the data and logs folders' {
+    It 'uses $env:CCF_DATA_PATH for the data and logs folders' -Tag 'CrossPlatform' {
         Get-CCFPath -Target 'Data' | Should -Be ([System.IO.Path]::GetFullPath($dataRoot))
         Get-CCFPath -Target 'Logs' | Should -Be (Join-Path $dataRoot 'Logs')
     }
 
-    It 'defaults to ArgosCCF under the user data folder when $env:CCF_DATA_PATH is not set' {
+    It 'defaults to ArgosCCF under the user data folder when $env:CCF_DATA_PATH is not set' -Tag 'CrossPlatform' {
         $root = InModuleScope ArgosCCF {
             $saved = $env:CCF_DATA_PATH
             try { $env:CCF_DATA_PATH = $null; Get-CCFDataRoot } finally { $env:CCF_DATA_PATH = $saved }
@@ -31,7 +31,7 @@ Describe 'Data folder' {
         $root | Should -Not -BeLike "$moduleRoot*"
     }
 
-    It 'writes logs and records outside the module folder' {
+    It 'writes logs and records outside the module folder' -Tag 'Slow', 'Disk' {
         $before = @(Get-ChildItem -LiteralPath $moduleRoot -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
         Initialize-CCFLogger -FileName 'DataFolder.log'
         Write-CCFLogInfo 'into the data folder'
@@ -46,7 +46,7 @@ Describe 'Data folder' {
 Describe 'Initialize-CCFLogger -Path' {
     AfterEach { InModuleScope ArgosCCF { $script:CCFPaths.LogsPathOverride = $null } }
 
-    It 'writes the session log and the category files to the chosen folder, creating it' {
+    It 'writes the session log and the category files to the chosen folder, creating it' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'script-logs'
         Initialize-CCFLogger -Path $folder -FileName 'Deploy.log'
         Write-CCFLogInfo 'deploying'
@@ -56,7 +56,7 @@ Describe 'Initialize-CCFLogger -Path' {
         Join-Path $folder 'CCF_Security.log' | Should -Exist
     }
 
-    It 'resolves a relative path from the current location' {
+    It 'resolves a relative path from the current location' -Tag 'Slow', 'Disk' {
         Push-Location $TestDrive
         try {
             Initialize-CCFLogger -Path 'relative-logs'
@@ -65,7 +65,7 @@ Describe 'Initialize-CCFLogger -Path' {
         finally { Pop-Location }
     }
 
-    It 'throws when the folder cannot be written' {
+    It 'throws when the folder cannot be written' -Tag 'Slow', 'Disk' {
         $file = Join-Path $TestDrive 'not-a-folder.txt'
         Set-Content -Path $file -Value 'x'
         { Initialize-CCFLogger -Path (Join-Path $file 'logs') } | Should -Throw '*cannot be created or written*'

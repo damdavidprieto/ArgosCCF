@@ -4,7 +4,7 @@
 }
 
 Describe 'Example <Name>' -ForEach $examples {
-    It 'runs without errors' {
+    It 'runs without errors' -Tag 'CrossPlatform' {
         { & $Path 6>$null | Out-Null } | Should -Not -Throw
     }
 }

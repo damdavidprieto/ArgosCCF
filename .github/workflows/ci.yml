@@ -1,9 +1,13 @@
 name: CI
 
-# Same workflow in HermesConsoleUI, ArgosCCF and ThemisRules; only the env block changes.
-#  - PowerShell 7 on Windows, Linux and macOS: analysis, tests and build (build.ps1).
-#  - Windows PowerShell 5.1: tests, then the package is installed with Install-Module from a
-#    local repository and must load automatically, the way users get it from the Gallery.
+# ArgosCCF: PowerShell 7 only. Same layout as HermesConsoleUI and ThemisRules.
+#  - PowerShell 7 on Windows: analysis, the whole test suite and the package (build.ps1). The package is uploaded
+#    as an artifact that the other jobs use, and an install check installs it with Install-Module from a local
+#    repository, where it must load automatically, the way users get it from the Gallery.
+#  - PowerShell 7 on Linux and macOS: analysis, the tests tagged CrossPlatform (not slow: they do not use the event
+#    log or write files, and they are not Windows-only) and the build. The package from the Windows job is then
+#    imported there.
+# Pester and PSScriptAnalyzer are pinned below and cached per version. A new push cancels the run in progress.
 
 on:
   push:
@@ -15,11 +19,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   MODULE_NAME: ArgosCCF
   TESTS_PATH: ./Tests
-  # A command from the module, run in a new 5.1 session to prove auto-loading works.
+  PESTER_VERSION: '5.9.1'
+  PSSCRIPTANALYZER_VERSION: '1.25.0'
+  # A command from the module, run in a new session to prove auto-loading works.
   SMOKE_TEST: "Write-CCFLogInfo 'Auto-loaded'; if ((Test-CCFHealth).Status -ne 'OK') { throw 'Test-CCFHealth did not report OK' }"
+  # Run on the package built on Windows: it loads with its 44 exported functions, and a log line can be written.
+  PACKAGE_CHECK: "Import-Module ./package/ArgosCCF/ArgosCCF.psd1; if ((Get-Command -Module ArgosCCF).Count -ne 44) { throw 'Unexpected number of commands' }; Write-CCFLogInfo 'Package check'"
 
 jobs:
   test:
@@ -34,60 +46,122 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Analyze, test and build
-        shell: pwsh
-        run: ./build.ps1 -InstallDependencies
+      - name: Cache the modules (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Documents/PowerShell/Modules/Pester
+            ~/Documents/PowerShell/Modules/PSScriptAnalyzer
+          key: pwsh7-${{ runner.os }}-pester-${{ env.PESTER_VERSION }}-psa-${{ env.PSSCRIPTANALYZER_VERSION }}
 
-  windows-powershell:
-    name: Windows PowerShell 5.1 and Install-Module
+      - name: Cache the modules (Linux and macOS)
+        if: runner.os != 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/powershell/Modules/Pester
+            ~/.local/share/powershell/Modules/PSScriptAnalyzer
+          key: pwsh7-${{ runner.os }}-pester-${{ env.PESTER_VERSION }}-psa-${{ env.PSSCRIPTANALYZER_VERSION }}
+
+      - name: Install the pinned modules
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pinned = @{ Pester = $env:PESTER_VERSION; PSScriptAnalyzer = $env:PSSCRIPTANALYZER_VERSION }
+          foreach ($name in $pinned.Keys) {
+              if (Get-Module -ListAvailable -Name $name | Where-Object { $_.Version -eq $pinned[$name] }) { continue }
+              Install-Module -Name $name -RequiredVersion $pinned[$name] -Scope CurrentUser -Force -SkipPublisherCheck
+          }
+          Get-Module -ListAvailable -Name Pester, PSScriptAnalyzer | Format-Table Name, Version, ModuleBase
+
+      - name: Analyze, test and build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./build.ps1 -TestResultPath test-results/pester-windows.xml
+
+      - name: Analyze, test and build (Linux and macOS)
+        if: runner.os != 'Windows'
+        shell: pwsh
+        run: ./build.ps1 -TestTag CrossPlatform
+
+      - name: Upload the package
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.MODULE_NAME }}-package
+          path: output/${{ env.MODULE_NAME }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the test results
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7
+
+  package-check:
+    name: Package on ${{ matrix.os }}
+    needs: test
+    runs-on: ${{ matrix.os }}
+    # A hung runner fails here instead of running for GitHub's 6-hour default.
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Download the package built on Windows
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.MODULE_NAME }}-package
+          path: package/${{ env.MODULE_NAME }}
+
+      - name: Import the package and write a log line
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ([scriptblock]::Create($env:PACKAGE_CHECK))
+          Get-Module $env:MODULE_NAME | Format-Table Name, Version, ModuleBase
+
+  install-check:
+    name: Install-Module on Windows (PowerShell 7)
+    needs: test
     runs-on: windows-latest
     # A hung runner fails here instead of running for GitHub's 6-hour default.
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - name: Download the package built on Windows
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.MODULE_NAME }}-package
+          path: package/${{ env.MODULE_NAME }}
 
-      - name: Build and pack into a local repository (PowerShell 7)
+      - name: Pack into a local repository
         shell: pwsh
         run: |
-          ./build.ps1 -SkipAnalysis -SkipTests
           $repo = Join-Path $env:RUNNER_TEMP 'localrepo'
           New-Item -ItemType Directory -Path $repo -Force | Out-Null
           Register-PSResourceRepository -Name LocalRepo -Uri $repo -Trusted
-          Publish-PSResource -Path "./output/$env:MODULE_NAME" -Repository LocalRepo
+          Publish-PSResource -Path "./package/$env:MODULE_NAME" -Repository LocalRepo
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $entries = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem $repo -Filter *.nupkg).FullName).Entries.FullName
           $entries
           if ($entries -match '^(\.git|\.github|tests|docs|examples|logs|output)/') { throw 'Package contains repository-only files' }
 
-      - name: Tests (Windows PowerShell 5.1)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSVersionTable.PSVersion
-          # Logs and user settings written by the tests go to a temporary data folder.
-          $env:CCF_DATA_PATH = Join-Path $env:RUNNER_TEMP 'ccf-data'
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
-          Install-Module Pester -MinimumVersion 5.0.0 -MaximumVersion 5.99.99 -Force -SkipPublisherCheck -Scope CurrentUser
-          Install-Module PSScriptAnalyzer -Force -SkipPublisherCheck -Scope CurrentUser
-          Import-Module Pester -MinimumVersion 5.0.0
-          $config = New-PesterConfiguration
-          $config.Run.Path = $env:TESTS_PATH
-          $config.Run.Exit = $true
-          $config.Output.Verbosity = 'Normal'
-          $config.Output.StackTraceVerbosity = 'Full'
-          Invoke-Pester -Configuration $config
-
-      - name: Install with Install-Module (Windows PowerShell 5.1)
-        shell: powershell
+      - name: Install with Install-Module
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           Register-PSRepository -Name LocalRepo -SourceLocation (Join-Path $env:RUNNER_TEMP 'localrepo') -InstallationPolicy Trusted
           Install-Module $env:MODULE_NAME -Repository LocalRepo -Scope CurrentUser
           Get-Module $env:MODULE_NAME -ListAvailable | Format-Table Name, Version, ModuleBase
 
-      - name: Auto-load without Import-Module (Windows PowerShell 5.1)
-        shell: powershell
+      - name: Auto-load without Import-Module (a new session)
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           & ([scriptblock]::Create($env:SMOKE_TEST))

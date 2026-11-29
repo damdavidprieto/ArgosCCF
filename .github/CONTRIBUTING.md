@@ -12,8 +12,8 @@ cd ArgosCCF
 .\build.ps1                        # analysis, tests and package
 ```
 
-`build.ps1` must pass on both Windows PowerShell 5.1 and PowerShell 7 before a pull request is merged;
-CI checks both, and PowerShell 7 on Linux and macOS too.
+`build.ps1` must pass on PowerShell 7 before a pull request is merged; CI checks Windows with the whole
+suite, and Linux and macOS with the tests tagged `CrossPlatform`.
 
 ## Making a change
 
@@ -28,7 +28,7 @@ CI checks both, and PowerShell 7 on Linux and macOS too.
 - **Paths and names:** anything that becomes a file name (log categories, configuration names) must be
   validated, and paths compared after `[IO.Path]::GetFullPath`.
 - **Encoding:** read and write files with `-Encoding UTF8`, and save source files that contain
-  non-ASCII characters as UTF-8 with BOM, or Windows PowerShell 5.1 will misread them.
+  non-ASCII characters as UTF-8 with BOM, which is the convention of this repository.
 - **Tests:** add or update tests in `Tests/Unit` or `Tests/Integration`. Examples in `Examples/` run
   as tests and must clean up any file they create.
 - **Changelog:** describe the change under `## [Unreleased]` in `CHANGELOG.md`.

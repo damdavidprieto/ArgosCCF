@@ -9,13 +9,25 @@
     the PowerShell Gallery.
 
 .PARAMETER InstallDependencies
-    Install Pester 5 and PSScriptAnalyzer for the current user first.
+    Install the Pester and PSScriptAnalyzer versions below for the current user first, when they are missing.
 
 .PARAMETER SkipAnalysis
     Do not run PSScriptAnalyzer.
 
 .PARAMETER SkipTests
     Do not run the Pester tests.
+
+.PARAMETER SkipBuild
+    Stop after the analysis and the tests: do not copy the package into output/.
+
+.PARAMETER TestTag
+    Run only the tests with one of these Pester tags, for example CrossPlatform. Without it, every test runs.
+
+.PARAMETER PesterVersion
+    The Pester version the tests use. It is installed for the current user when it is missing.
+
+.PARAMETER PSScriptAnalyzerVersion
+    The PSScriptAnalyzer version the analysis uses. It is installed for the current user when it is missing.
 
 .EXAMPLE
     ./build.ps1 -InstallDependencies
@@ -27,7 +39,12 @@
 param(
     [switch]$InstallDependencies,
     [switch]$SkipAnalysis,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$SkipBuild,
+    [string[]]$TestTag,
+    [string]$PesterVersion = '5.9.1',
+    [string]$PSScriptAnalyzerVersion = '1.25.0',
+    [string]$TestResultPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,13 +61,18 @@ $runtimeItems = @(
     'Core'
 )
 
+# Each exact version is installed only when it is missing, so a cached module folder costs nothing.
 if ($InstallDependencies) {
-    Install-Module Pester -MinimumVersion 5.0.0 -MaximumVersion 5.99.99 -Force -SkipPublisherCheck -Scope CurrentUser
-    Install-Module PSScriptAnalyzer -Force -SkipPublisherCheck -Scope CurrentUser
+    foreach ($module in @(@{ Name = 'Pester'; Version = $PesterVersion }, @{ Name = 'PSScriptAnalyzer'; Version = $PSScriptAnalyzerVersion })) {
+        if (-not (Get-Module -ListAvailable -Name $module.Name | Where-Object { $_.Version -eq $module.Version })) {
+            Install-Module $module.Name -RequiredVersion $module.Version -Force -SkipPublisherCheck -Scope CurrentUser
+        }
+    }
 }
 
 if (-not $SkipAnalysis) {
     Write-Host 'Running PSScriptAnalyzer...' -ForegroundColor Cyan
+    Import-Module PSScriptAnalyzer -RequiredVersion $PSScriptAnalyzerVersion
     $settings = Join-Path $PSScriptRoot 'PSScriptAnalyzerSettings.psd1'
     $sources = $runtimeItems | ForEach-Object { Join-Path $PSScriptRoot $_ } |
         Get-ChildItem -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File
@@ -71,10 +93,22 @@ if (-not $SkipAnalysis) {
 
 if (-not $SkipTests) {
     Write-Host 'Running Pester tests...' -ForegroundColor Cyan
+    Import-Module Pester -RequiredVersion $PesterVersion
     $config = New-PesterConfiguration
     $config.Run.Path = $testsPath
     $config.Run.PassThru = $true
     $config.Output.Verbosity = 'Normal'
+    if ($TestResultPath) {
+        # The results in NUnit XML, for the CI to keep as an artifact.
+        New-Item -ItemType Directory -Path (Split-Path -Parent $TestResultPath) -Force | Out-Null
+        $config.TestResult.Enabled = $true
+        $config.TestResult.OutputPath = $TestResultPath
+        $config.TestResult.OutputFormat = 'NUnitXml'
+    }
+    if ($TestTag) {
+        $config.Filter.Tag = $TestTag
+        Write-Host "Only the tests tagged $($TestTag -join ', ') run." -ForegroundColor Cyan
+    }
     # The tests write logs and user settings to a temporary data folder, never to your own.
     $previousDataPath = $env:CCF_DATA_PATH
     $env:CCF_DATA_PATH = Join-Path ([System.IO.Path]::GetTempPath()) ('ArgosCCF-tests-' + [guid]::NewGuid().ToString('N'))
@@ -86,6 +120,11 @@ if (-not $SkipTests) {
     if ($result.FailedCount -gt 0) {
         throw "$($result.FailedCount) test(s) failed."
     }
+}
+
+if ($SkipBuild) {
+    Write-Host 'Not building the package (-SkipBuild).' -ForegroundColor Cyan
+    return
 }
 
 Write-Host "Building $outputDir..." -ForegroundColor Cyan

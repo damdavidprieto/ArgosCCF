@@ -28,7 +28,7 @@ AfterAll {
 }
 
 Describe 'Chained logs' {
-    It 'adds a hash to every line of a chained category, and the chain checks out' {
+    It 'adds a hash to every line of a chained category, and the chain checks out' -Tag 'CrossPlatform' {
         $log = New-ChainedLog 'plain'
         $lines = @(Get-Content $log)
         $lines.Count | Should -Be 3
@@ -39,13 +39,13 @@ Describe 'Chained logs' {
         $r.LastHash | Should -Be (Get-CCFLogChainHead -Path $log)
     }
 
-    It 'does not chain other categories' {
+    It 'does not chain other categories' -Tag 'Slow', 'Disk' {
         $log = New-ChainedLog 'other' 1
         Write-CCFLog -Message 'not chained' -Category 'Errors'
         Get-Content (Join-Path (Split-Path $log) 'CCF_Errors.log') | Should -Not -Match '#chain='
     }
 
-    It 'finds a changed line' {
+    It 'finds a changed line' -Tag 'Slow', 'Disk' {
         $log = New-ChainedLog 'changed'
         $lines = @(Get-Content $log)
         $lines[1] = $lines[1].Replace('Change2', 'Change9')
@@ -55,7 +55,7 @@ Describe 'Chained logs' {
         $r.BrokenAt | Should -Match ':2$'
     }
 
-    It 'finds a deleted line in the middle and a line added without a hash' {
+    It 'finds a deleted line in the middle and a line added without a hash' -Tag 'Slow', 'Disk' {
         $log = New-ChainedLog 'deleted'
         $lines = @(Get-Content $log)
         Set-Content -Path $log -Value @($lines[0], $lines[2])
@@ -64,7 +64,7 @@ Describe 'Chained logs' {
         (Test-CCFLogChain -Path $log).Reason | Should -Match 'without a chain hash'
     }
 
-    It 'finds deleted last lines when given the head saved earlier' {
+    It 'finds deleted last lines when given the head saved earlier' -Tag 'Slow', 'Disk' {
         $log = New-ChainedLog 'tail'
         $head = Get-CCFLogChainHead -Path $log
         $lines = @(Get-Content $log)
@@ -77,7 +77,7 @@ Describe 'Chained logs' {
         (Test-CCFLogChain -Path $log -ExpectedLastHash @((Get-CCFLogChainHead -Path $log))).Valid | Should -BeTrue
     }
 
-    It 'continues the chain across rotation' {
+    It 'continues the chain across rotation' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'rotated'
         Initialize-CCFLogger -Path $folder -Chain Audit -MaxMB 1
         Write-CCFAuditRecord -Action 'Before' -User 'tester'
@@ -90,7 +90,7 @@ Describe 'Chained logs' {
         $r.Entries | Should -Be 2
     }
 
-    It 'keeps JSON lines valid JSON, with the hash in a Chain property' {
+    It 'keeps JSON lines valid JSON, with the hash in a Chain property' -Tag 'CrossPlatform' {
         $log = New-ChainedLog 'json' 2 -Json
         foreach ($line in Get-Content $log) {
             $o = $line | ConvertFrom-Json
@@ -99,7 +99,7 @@ Describe 'Chained logs' {
         (Test-CCFLogChain -Path $log).Valid | Should -BeTrue
     }
 
-    It 'chains in write order when several runspaces write at the same time' {
+    It 'chains in write order when several runspaces write at the same time' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'concurrent'
         $pool = [runspacefactory]::CreateRunspacePool(1, 4)
         $pool.Open()
@@ -136,7 +136,7 @@ Describe 'Chain identifier' {
         }
     }
 
-    It 'is part of every line and can be checked (JSON: <Json>)' -TestCases @(@{ Json = $false }, @{ Json = $true }) {
+    It 'is part of every line and can be checked (JSON: <Json>)' -TestCases @(@{ Json = $false }, @{ Json = $true }) -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive "id-$Json"
         $null = Add-Entry $folder 'copy-a' -Json:$Json
         $log = Add-Entry $folder 'copy-a' -Json:$Json
@@ -151,7 +151,7 @@ Describe 'Chain identifier' {
         if ($Json) { (Get-Content $log | Select-Object -Last 1 | ConvertFrom-Json).ChainId | Should -Be 'copy-a' }
     }
 
-    It 'finds a line of another copy, and one without identifier after it starts' {
+    It 'finds a line of another copy, and one without identifier after it starts' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'mixed'
         $null = Add-Entry $folder 'copy-a'
         $log = Add-Entry $folder 'copy-b'
@@ -162,7 +162,7 @@ Describe 'Chain identifier' {
         (Test-CCFLogChain -Path $log -ChainId 'copy-a').BrokenAt | Should -Match ':2$'
     }
 
-    It 'accepts lines from before the identifier, but not a log without any' {
+    It 'accepts lines from before the identifier, but not a log without any' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'upgrade'
         $log = Add-Entry $folder ''
         (Test-CCFLogChain -Path $log -ChainId 'copy-a').Valid | Should -BeFalse
@@ -170,7 +170,7 @@ Describe 'Chain identifier' {
         (Test-CCFLogChain -Path $log -ChainId 'copy-a' -IncludeRotated).Valid | Should -BeTrue
     }
 
-    It 'cannot be changed without breaking the chain, and refuses unsafe identifiers' {
+    It 'cannot be changed without breaking the chain, and refuses unsafe identifiers' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'edit'
         $null = Add-Entry $folder 'copy-a'
         $log = Add-Entry $folder 'copy-a'
@@ -202,7 +202,7 @@ Describe 'Rotation of a chained log' {
         $script:log = Join-Path $folder 'CCF_Audit.log'
     }
 
-    It 'keeps the chain valid after the oldest copy is deleted, and drops only the hashes saved before it' {
+    It 'keeps the chain valid after the oldest copy is deleted, and drops only the hashes saved before it' -Tag 'Slow', 'Disk' {
         Test-Path "$log.3" | Should -BeFalse
         @(Select-String -Path "$log*" -Pattern '\[CHAIN\] Archived').Count | Should -BeGreaterThan 0
         $r = Test-CCFLogChain -Path $log -IncludeRotated -ExpectedLastHash $saved
@@ -225,14 +225,14 @@ Describe 'Rotation of a chained log' {
         (Test-CCFLogChain -Path $log -IncludeRotated -ExpectedLastHash $gone).Valid | Should -BeFalse
     }
 
-    It 'still finds a changed line in a rotated copy' {
+    It 'still finds a changed line in a rotated copy' -Tag 'Slow', 'Disk' {
         $lines = @(Get-Content "$log.1")
         $lines[1] = $lines[1].Replace('Change', 'Cambio')
         Set-Content -Path "$log.1" -Value $lines
         (Test-CCFLogChain -Path $log -IncludeRotated).Valid | Should -BeFalse
     }
 
-    It 'ignores archive words inside the message of another entry' {
+    It 'ignores archive words inside the message of another entry' -Tag 'Slow', 'Disk' {
         $fake = 'cd' * 32
         Initialize-CCFLogger -Path (Split-Path $log) -Chain Audit
         Write-CCFAuditRecord -Action "[CHAIN] Archived x: 1 lines up to 2099-01-01T00:00:00.000Z, last hash $fake" -User 'u'
@@ -241,7 +241,7 @@ Describe 'Rotation of a chained log' {
         $r.ArchivedUntil | Should -BeLessThan ([datetime]'2090-01-01')
     }
 
-    It 'does not accept an archive line that does not match the copy left' {
+    It 'does not accept an archive line that does not match the copy left' -Tag 'Slow', 'Disk' {
         $lines = @(Get-Content "$log.2")
         Set-Content -Path "$log.2" -Value $lines[1..($lines.Count - 1)]
         (Test-CCFLogChain -Path $log -IncludeRotated).Valid | Should -BeFalse
@@ -254,7 +254,7 @@ Describe 'Chain anchors and strict writes' {
         InModuleScope ArgosCCF { $script:CCFChain.AnchorFailures = 0; $script:CCFLog.Strict = $false }
     }
 
-    It 'passes every new head, with the identifier, and the last one is the head of the log' {
+    It 'passes every new head, with the identifier, and the last one is the head of the log' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'anchor'
         Initialize-CCFLogger -Path $folder -Chain Audit, Vigilancia -ChainId 'copy-a'
         $got = [System.Collections.Generic.List[object]]::new()
@@ -270,7 +270,7 @@ Describe 'Chain anchors and strict writes' {
         (Test-CCFLogChain -Path (Join-Path $folder 'CCF_Audit.log') -ExpectedLastHash $got[0]).Valid | Should -BeTrue
     }
 
-    It 'skips heads within -MinimumSeconds, and counts failures without stopping the log' {
+    It 'skips heads within -MinimumSeconds, and counts failures without stopping the log' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'anchor2'
         Initialize-CCFLogger -Path $folder -Chain Audit
         $script:count = 0
@@ -285,7 +285,7 @@ Describe 'Chain anchors and strict writes' {
         $check.Failures | Should -Be 1
     }
 
-    It 'throws when a strict entry cannot be written, and only warns otherwise' {
+    It 'throws when a strict entry cannot be written, and only warns otherwise' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'strict'
         Initialize-CCFLogger -Path $folder -Chain Audit
         $locked = Join-Path $folder 'CCF_Audit.log'
@@ -318,7 +318,7 @@ Describe 'Remove-CCFOldLog on a chained log' {
         }
     }
 
-    It 'deletes only the oldest copies in a row, never the current file, and the chain still checks out' {
+    It 'deletes only the oldest copies in a row, never the current file, and the chain still checks out' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'retention'
         $log = New-RotatedLog $folder
         Initialize-CCFLogger -Path $folder -Chain Audit
@@ -332,7 +332,7 @@ Describe 'Remove-CCFOldLog on a chained log' {
         (Test-CCFLogChain -Path $log -IncludeRotated).Valid | Should -BeTrue
     }
 
-    It 'deletes nothing of a chained log with -WhatIf' {
+    It 'deletes nothing of a chained log with -WhatIf' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'whatif'
         $log = New-RotatedLog $folder
         Initialize-CCFLogger -Path $folder -Chain Audit
@@ -344,7 +344,7 @@ Describe 'Remove-CCFOldLog on a chained log' {
 }
 
 Describe 'Anchors in the event log' {
-    It 'writes and reads back an anchor message' {
+    It 'writes and reads back an anchor message' -Tag 'CrossPlatform' {
         $back = InModuleScope ArgosCCF {
             $a = [pscustomobject]@{ Path = [System.IO.Path]::Combine('logs', 'CCF_Audit.log'); Category = 'Audit'; Hash = ('ab' * 32); ChainId = 'copy-a'; Time = [datetime]::UtcNow }
             $text = ConvertTo-CCFAnchorMessage -Anchor $a
@@ -365,7 +365,7 @@ Describe 'Anchors in the event log' {
         $back.Other | Should -BeNullOrEmpty
     }
 
-    It 'passes every head to the event log writer, and filters what it reads back' -Skip:($IsLinux -or $IsMacOS) {
+    It 'passes every head to the event log writer, and filters what it reads back' -Skip:($IsLinux -or $IsMacOS) -Tag 'Slow', 'EventLog', 'Disk' {
         $folder = Join-Path $TestDrive 'eventlog'
         Initialize-CCFLogger -Path $folder -Chain Audit -ChainId 'copy-a'
         # The mock runs outside the module: what it receives goes to a file.
@@ -389,7 +389,7 @@ Describe 'Anchors in the event log' {
         Register-CCFChainAnchor
     }
 
-    It 'writes real events (CI only, so your event log stays clean)' -Skip:(-not $env:GITHUB_ACTIONS -or $IsLinux -or $IsMacOS) {
+    It 'writes real events (CI only, so your event log stays clean)' -Skip:(-not $env:GITHUB_ACTIONS -or $IsLinux -or $IsMacOS) -Tag 'Slow', 'EventLog', 'Disk' {
         $source = 'ArgosCCF CI ' + [guid]::NewGuid().ToString('N').Substring(0, 8)
         $folder = Join-Path $TestDrive 'eventlog-ci'
         Initialize-CCFLogger -Path $folder -Chain Audit
@@ -403,7 +403,7 @@ Describe 'Anchors in the event log' {
 }
 
 Describe 'Write lock' {
-    It 'writes even when the lock was created by another account and cannot be opened' -Skip:($IsLinux -or $IsMacOS) {
+    It 'writes even when the lock was created by another account and cannot be opened' -Skip:($IsLinux -or $IsMacOS) -Tag 'Slow', 'Disk' {
         $log = Join-Path $TestDrive 'locked\CCF_Audit.log'
         $null = New-Item -ItemType Directory -Path (Split-Path $log) -Force
         $name = InModuleScope ArgosCCF -Parameters @{ Log = $log } { param($Log) Get-CCFFileMutexName -Path $Log }
@@ -421,7 +421,7 @@ Describe 'Write lock' {
         finally { $held.Dispose() }
     }
 
-    It 'creates the lock so that every account can open it' -Skip:($IsLinux -or $IsMacOS) {
+    It 'creates the lock so that every account can open it' -Skip:($IsLinux -or $IsMacOS) -Tag 'Slow', 'Disk' {
         $mutex = InModuleScope ArgosCCF { New-CCFFileMutex -Path (Join-Path $TestDrive 'acl.log') }
         try {
             $acl = 'System.Threading.ThreadingAclExtensions' -as [type]
@@ -433,7 +433,7 @@ Describe 'Write lock' {
 }
 
 Describe 'What a check is worth' {
-    It 'says how many hashes from outside the file were checked' {
+    It 'says how many hashes from outside the file were checked' -Tag 'Slow', 'Disk' {
         $folder = Join-Path $TestDrive 'external'
         Initialize-CCFLogger -Path $folder -Chain Audit
         Write-CCFAuditRecord -Action 'A' -User 'u'
