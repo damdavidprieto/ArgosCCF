@@ -167,5 +167,5 @@ Export-ModuleMember -Function @(
     'Get-CCFLogWriter', 'Wait-CCFLogWriter', 'Stop-CCFLogWriter',
     'Protect-CCFSensitiveData', 'Test-CCFEntropyContent', 'Test-CCFHealth',
     'Register-CCFSecret', 'Unregister-CCFSecret', 'Register-CCFRedactionPattern', 'Unregister-CCFRedactionPattern',
-    'Get-CCFRedactionPattern', 'Protect-CCFLogFile', 'ConvertTo-CCFSafeText', 'Read-CCFWinEvent', 'Update-CCFInventory'
+    'Get-CCFRedactionPattern', 'Protect-CCFLogFile', 'ConvertTo-CCFSafeText', 'Read-CCFWinEvent', 'Update-CCFInventory', 'Read-CCFLogTail'
 )

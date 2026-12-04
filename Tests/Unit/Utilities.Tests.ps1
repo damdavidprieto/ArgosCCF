@@ -185,3 +185,166 @@ Describe 'Update-CCFInventory' {
         { Update-CCFInventory -Present @(@{ Name = 'a' }, @{ Name = 'a' }) -Key Name } | Should -Throw
     }
 }
+
+Describe 'Read-CCFLogTail' {
+    BeforeAll {
+        $utf8 = [Text.UTF8Encoding]::new($false)
+        function New-TailFolder([string]$Name) {
+            $folder = Join-Path $TestDrive $Name
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            return $folder
+        }
+        function Add-TailText([string]$Path, [string]$Text) {
+            [IO.File]::AppendAllText($Path, $Text, $utf8)
+        }
+    }
+
+    It 'returns no lines the first time and points at the end of the newest file' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'first'
+        Add-TailText (Join-Path $folder 'a.log') "one`ntwo`npartial"
+
+        $tail = Read-CCFLogTail -Directory $folder
+
+        $tail.Lines.Count | Should -Be 0
+        $tail.State.File | Should -Be 'a.log'
+        $tail.State.Offset | Should -Be ([Text.Encoding]::UTF8.GetByteCount("one`ntwo`n"))
+    }
+
+    It 'returns only the lines written after the saved state' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'after'
+        $file = Join-Path $folder 'a.log'
+        Add-TailText $file "one`ntwo`n"
+        $state = (Read-CCFLogTail -Directory $folder).State
+
+        Add-TailText $file "three`n"
+        $tail = Read-CCFLogTail -Directory $folder -State $state
+
+        $tail.Lines | Should -Be @('three')
+        $tail.State.Offset | Should -Be (Get-Item $file).Length
+    }
+
+    It 'waits for the line break before returning a line being written' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'partial'
+        $file = Join-Path $folder 'a.log'
+        Add-TailText $file "one`n"
+        $state = (Read-CCFLogTail -Directory $folder).State
+
+        Add-TailText $file 'four'
+        $first = Read-CCFLogTail -Directory $folder -State $state
+        $first.Lines.Count | Should -Be 0
+        $first.State.Offset | Should -Be $state.Offset
+
+        Add-TailText $file "`n"
+        $second = Read-CCFLogTail -Directory $folder -State $first.State
+        $second.Lines | Should -Be @('four')
+    }
+
+    It 'removes the carriage return of Windows line breaks' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'crlf'
+        $file = Join-Path $folder 'a.log'
+        Add-TailText $file "one`r`n"
+        $state = (Read-CCFLogTail -Directory $folder).State
+
+        Add-TailText $file "five`r`nsix`r`n"
+        (Read-CCFLogTail -Directory $folder -State $state).Lines | Should -Be @('five', 'six')
+    }
+
+    It 'follows newer files in name order, at most MaxFiles per call' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'order'
+        Add-TailText (Join-Path $folder 'a.log') "one`n"
+        $state = (Read-CCFLogTail -Directory $folder).State
+        Add-TailText (Join-Path $folder 'a.log') "two`n"
+        Add-TailText (Join-Path $folder 'b.log') "three`n"
+        Add-TailText (Join-Path $folder 'c.log') "four`n"
+
+        $first = Read-CCFLogTail -Directory $folder -State $state -MaxFiles 2
+        $first.Lines | Should -Be @('two', 'three')
+        $first.State.File | Should -Be 'b.log'
+
+        $second = Read-CCFLogTail -Directory $folder -State $first.State -MaxFiles 2
+        $second.Lines | Should -Be @('four')
+        $second.State.File | Should -Be 'c.log'
+    }
+
+    It 'continues with later files when the file in the state was removed' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'removed'
+        Add-TailText (Join-Path $folder 'b.log') "one`n"
+        Add-TailText (Join-Path $folder 'c.log') "two`n"
+        $state = [pscustomobject]@{ File = 'a.log'; Offset = 10 }
+
+        $tail = Read-CCFLogTail -Directory $folder -State $state
+
+        $tail.Lines | Should -Be @('one', 'two')
+    }
+
+    It 'reads from the start of a file that became shorter than the saved offset' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'truncated'
+        Add-TailText (Join-Path $folder 'a.log') "new`n"
+        $state = [pscustomobject]@{ File = 'a.log'; Offset = 500 }
+
+        (Read-CCFLogTail -Directory $folder -State $state).Lines | Should -Be @('new')
+    }
+
+    It 'skips the oldest lines when more than MaxBytes are new, and never returns a partial line' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'large'
+        $file = Join-Path $folder 'a.log'
+        Add-TailText $file "start`n"
+        $state = (Read-CCFLogTail -Directory $folder).State
+        for ($i = 1; $i -le 200; $i++) { Add-TailText $file (('line {0:D4} with padding' -f $i) + "`n") }
+
+        $tail = Read-CCFLogTail -Directory $folder -State $state -MaxBytes 1024
+
+        $tail.Lines.Count | Should -BeGreaterThan 0
+        $tail.Lines.Count | Should -BeLessThan 200
+        $tail.Lines[-1] | Should -Be 'line 0200 with padding'
+        $tail.Lines | ForEach-Object { $_ | Should -Match '^line \d{4} with padding$' }
+    }
+
+    It 'reads a file that another program still has open for writing' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'open'
+        $file = Join-Path $folder 'a.log'
+        Add-TailText $file "one`n"
+        $state = (Read-CCFLogTail -Directory $folder).State
+
+        $writer = [IO.FileStream]::new($file, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]'ReadWrite,Delete')
+        try {
+            $bytes = $utf8.GetBytes("two`n")
+            $writer.Write($bytes, 0, $bytes.Length)
+            $writer.Flush()
+            (Read-CCFLogTail -Directory $folder -State $state).Lines | Should -Be @('two')
+        }
+        finally { $writer.Dispose() }
+    }
+
+    It 'decodes UTF-8 text without breaking multi-byte characters' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'utf8'
+        $file = Join-Path $folder 'a.log'
+        Add-TailText $file "inicio`n"
+        $state = (Read-CCFLogTail -Directory $folder).State
+
+        Add-TailText $file "ñandú ✓`n"
+        (Read-CCFLogTail -Directory $folder -State $state).Lines | Should -Be @('ñandú ✓')
+    }
+
+    It 'follows only files that match the filter' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'filter'
+        Add-TailText (Join-Path $folder 'a.log') "one`n"
+        $state = (Read-CCFLogTail -Directory $folder).State
+        Add-TailText (Join-Path $folder 'b.txt') "not a log`n"
+        Add-TailText (Join-Path $folder 'c.log') "two`n"
+
+        (Read-CCFLogTail -Directory $folder -State $state).Lines | Should -Be @('two')
+    }
+
+    It 'returns nothing and keeps the state when the folder is empty' -Tag 'CrossPlatform' {
+        $folder = New-TailFolder 'empty'
+        $tail = Read-CCFLogTail -Directory $folder
+
+        $tail.Lines.Count | Should -Be 0
+        $tail.State | Should -BeNullOrEmpty
+    }
+
+    It 'throws when the folder does not exist' -Tag 'CrossPlatform' {
+        { Read-CCFLogTail -Directory (Join-Path $TestDrive 'missing') } | Should -Throw
+    }
+}

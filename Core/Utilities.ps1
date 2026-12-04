@@ -295,3 +295,190 @@ function Get-CCFChangedProperty {
     }
     return @($differences | Where-Object { $null -ne $_ })
 }
+
+function Read-CCFLogTail {
+    <#
+    .SYNOPSIS
+        Reads the lines added since the last call to log files that another program writes and rotates.
+
+    .DESCRIPTION
+        Pass the State returned by the previous call. Only complete lines are returned: a line that is
+        still being written is returned by the next call, once its line break exists.
+        Without State, no lines are returned; State points at the end of the most recent file, so the
+        next call returns only what is written after this one.
+
+        Files are followed in name order. The file named in State is read from its offset, then the
+        later files (by name) from their start, up to MaxFiles files per call, so nothing is skipped.
+        A file named in State that no longer exists is not an error: reading continues with the files
+        whose names sort after it. A file that became shorter than its offset is read from the start.
+        When more than MaxBytes are new in one file, the oldest of them are skipped and reading starts
+        at the first complete line within the last MaxBytes; a single line longer than MaxBytes is skipped.
+
+        The files are opened for reading with FileShare ReadWrite and Delete, so the program that writes
+        them is not blocked.
+
+    .PARAMETER Directory
+        The folder with the log files.
+
+    .PARAMETER Filter
+        Which files to follow. The default is '*.log'.
+
+    .PARAMETER State
+        The State value of the previous call: an object with File and Offset.
+
+    .PARAMETER MaxBytes
+        The most new bytes read from one file per call. The default is 8 MB.
+
+    .PARAMETER MaxFiles
+        The most files read per call. The default is 3.
+
+    .EXAMPLE
+        $tail = Read-CCFLogTail -Directory 'C:\Logs\Other'
+        # ... later ...
+        $tail = Read-CCFLogTail -Directory 'C:\Logs\Other' -State $tail.State
+
+        $tail.Lines holds the lines written in between.
+
+    .OUTPUTS
+        An object with Lines (the new lines, as strings) and State (File and Offset for the next call).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
+        [string]$Directory,
+
+        [ValidateNotNullOrEmpty()]
+        [string]$Filter = '*.log',
+
+        [AllowNull()]
+        [object]$State,
+
+        [ValidateRange(1024, 2147483647)]
+        [int]$MaxBytes = 8MB,
+
+        [ValidateRange(1, 100)]
+        [int]$MaxFiles = 3
+    )
+
+    $names = [string[]]@(Get-ChildItem -LiteralPath $Directory -Filter $Filter -File | ForEach-Object { $_.Name })
+    if ($names.Count -eq 0) { return [pscustomobject]@{ Lines = @(); State = $State } }
+    [Array]::Sort($names, [StringComparer]::Ordinal)
+
+    if ($null -eq $State -or [string]::IsNullOrEmpty([string]$State.File)) {
+        $latest = $names[-1]
+        $end = Get-CCFLastCompleteOffset -Path (Join-Path $Directory $latest)
+        return [pscustomobject]@{ Lines = @(); State = [pscustomobject]@{ File = $latest; Offset = $end } }
+    }
+
+    $name = [string]$State.File
+    $offset = [long]$State.Offset
+    $batch = @($names | Where-Object { [string]::CompareOrdinal($_, $name) -ge 0 } | Select-Object -First $MaxFiles)
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $newState = [pscustomobject]@{ File = $name; Offset = $offset }
+    foreach ($fileName in $batch) {
+        $from = if ($fileName -eq $name) { $offset } else { 0 }
+        $segment = Read-CCFLogSegment -Path (Join-Path $Directory $fileName) -From $from -MaxBytes $MaxBytes
+        $lines.AddRange([string[]]$segment.Lines)
+        $newState = [pscustomobject]@{ File = $fileName; Offset = $segment.End }
+    }
+
+    return [pscustomobject]@{ Lines = @($lines); State = $newState }
+}
+
+function Open-CCFLogStream {
+    # Opens a file for reading without stopping its writer: other processes may write and delete it.
+    param([Parameter(Mandatory)][string]$Path)
+
+    $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
+    return [System.IO.FileStream]::new($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+}
+
+function Read-CCFByteRange {
+    # Reads up to Count bytes at Offset. Fewer come back when the file ends first.
+    param(
+        [Parameter(Mandatory)][System.IO.Stream]$Stream,
+        [Parameter(Mandatory)][long]$Offset,
+        [Parameter(Mandatory)][int]$Count
+    )
+
+    $buffer = [byte[]]::new($Count)
+    $Stream.Position = $Offset
+    $total = 0
+    while ($total -lt $Count) {
+        $read = $Stream.Read($buffer, $total, $Count - $total)
+        if ($read -eq 0) { break }
+        $total += $read
+    }
+
+    $result = [byte[]]::new($total)
+    [Array]::Copy($buffer, $result, $total)
+    return , $result
+}
+
+function Get-CCFLastCompleteOffset {
+    # The offset just after the last line break of the file: where the next call starts reading.
+    param([Parameter(Mandatory)][string]$Path)
+
+    $stream = Open-CCFLogStream -Path $Path
+    try {
+        $length = $stream.Length
+        $chunk = [int][Math]::Min($length, [long]1MB)
+        $bytes = Read-CCFByteRange -Stream $stream -Offset ($length - $chunk) -Count $chunk
+        $last = [Array]::LastIndexOf($bytes, [byte]10)
+        if ($last -ge 0) { return ($length - $chunk + $last + 1) }
+        if ($chunk -eq $length) { return [long]0 }
+        # A single line longer than the chunk: skip it, as Read-CCFLogSegment does.
+        return $length
+    }
+    finally {
+        $stream.Dispose()
+    }
+}
+
+function Read-CCFLogSegment {
+    # The complete lines of one file from an offset, and the offset after them.
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][long]$From,
+        [Parameter(Mandatory)][int]$MaxBytes
+    )
+
+    $stream = Open-CCFLogStream -Path $Path
+    try {
+        $length = $stream.Length
+        if ($From -gt $length) { $From = 0 }
+        $pending = $length - $From
+        if ($pending -le 0) { return @{ Lines = @(); End = $From } }
+
+        $start = $From
+        $skipped = $pending -gt $MaxBytes
+        if ($skipped) { $start = $length - $MaxBytes }
+        $buffer = Read-CCFByteRange -Stream $stream -Offset $start -Count ([int]($length - $start))
+
+        $cut = 0
+        if ($skipped) {
+            $first = [Array]::IndexOf($buffer, [byte]10)
+            if ($first -lt 0) { return @{ Lines = @(); End = $start + $buffer.Length } }
+            $cut = $first + 1
+        }
+        elseif ($start -eq 0 -and $buffer.Length -ge 3 -and $buffer[0] -eq 0xEF -and $buffer[1] -eq 0xBB -and $buffer[2] -eq 0xBF) {
+            $cut = 3
+        }
+
+        $last = [Array]::LastIndexOf($buffer, [byte]10)
+        if ($last -lt $cut) {
+            return @{ Lines = @(); End = if ($skipped) { $start + $cut } else { $From } }
+        }
+
+        # Everything from $cut up to the last line break, without that final break.
+        $text = [Text.Encoding]::UTF8.GetString($buffer, $cut, $last - $cut)
+        $lines = @($text.Split([char]10) | ForEach-Object { $_.TrimEnd([char]13) })
+        return @{ Lines = $lines; End = $start + $last + 1 }
+    }
+    finally {
+        $stream.Dispose()
+    }
+}

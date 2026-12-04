@@ -62,6 +62,7 @@
         'ConvertTo-CCFSafeText'
         'Read-CCFWinEvent'
         'Update-CCFInventory'
+        'Read-CCFLogTail'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

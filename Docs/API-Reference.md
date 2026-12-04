@@ -19,6 +19,7 @@ Generated from the comment-based help by `Docs/New-ApiReference.ps1`. In PowerSh
 | [`New-CCFChainKey`](#new-ccfchainkey) | Creates the key that signs chained logs, readable only by the account that creates it, or by the accounts given. |
 | [`Protect-CCFLogFile`](#protect-ccflogfile) | Writes a redacted copy of a log or transcript file. |
 | [`Protect-CCFSensitiveData`](#protect-ccfsensitivedata) | Returns a copy of the data with passwords, tokens, keys and other secrets replaced by [REDACTED]. |
+| [`Read-CCFLogTail`](#read-ccflogtail) | Reads the lines added since the last call to log files that another program writes and rotates. |
 | [`Read-CCFWinEvent`](#read-ccfwinevent) | Reads Windows event log entries and returns an empty list when nothing matches. |
 | [`Register-CCFChainAnchor`](#register-ccfchainanchor) | Runs a script block with every new chain head, to save it where the program that writes the log cannot change it. |
 | [`Register-CCFLogProvider`](#register-ccflogprovider) | Sends log entries to your own script block instead of the default console output. |
@@ -607,6 +608,47 @@ Write-PSFMessage -Message (Protect-CCFSensitiveData "Calling $uri with $headers"
 ```
 
 Redacts the message before PSFramework writes it.
+
+## Read-CCFLogTail
+
+Reads the lines added since the last call to log files that another program writes and rotates.
+
+```powershell
+Read-CCFLogTail [-Directory] <string> [[-Filter] <string>] [[-State] <Object>] [[-MaxBytes] <int>] [[-MaxFiles] <int>] [<CommonParameters>]
+```
+
+Pass the State returned by the previous call. Only complete lines are returned: a line that is
+still being written is returned by the next call, once its line break exists.
+Without State, no lines are returned; State points at the end of the most recent file, so the
+next call returns only what is written after this one.
+
+Files are followed in name order. The file named in State is read from its offset, then the
+later files (by name) from their start, up to MaxFiles files per call, so nothing is skipped.
+A file named in State that no longer exists is not an error: reading continues with the files
+whose names sort after it. A file that became shorter than its offset is read from the start.
+When more than MaxBytes are new in one file, the oldest of them are skipped and reading starts
+at the first complete line within the last MaxBytes; a single line longer than MaxBytes is skipped.
+
+The files are opened for reading with FileShare ReadWrite and Delete, so the program that writes
+them is not blocked.
+
+| Parameter | Description |
+|---|---|
+| `-Directory` | The folder with the log files. |
+| `-Filter` | Which files to follow. The default is '*.log'. |
+| `-State` | The State value of the previous call: an object with File and Offset. |
+| `-MaxBytes` | The most new bytes read from one file per call. The default is 8 MB. |
+| `-MaxFiles` | The most files read per call. The default is 3. |
+
+**Example 1**
+
+```powershell
+$tail = Read-CCFLogTail -Directory 'C:\Logs\Other'
+# ... later ...
+$tail = Read-CCFLogTail -Directory 'C:\Logs\Other' -State $tail.State
+```
+
+$tail.Lines holds the lines written in between.
 
 ## Read-CCFWinEvent
 
