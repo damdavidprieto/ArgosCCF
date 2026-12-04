@@ -5,6 +5,7 @@ Generated from the comment-based help by `Docs/New-ApiReference.ps1`. In PowerSh
 | Command | Synopsis |
 |---|---|
 | [`Add-CCFFolderHash`](#add-ccffolderhash) | Records the hash of a folder (Get-CCFFolderHash) as a chained line of a folder chain log. |
+| [`ConvertTo-CCFSafeText`](#convertto-ccfsafetext) | Turns text written by something outside your script into one safe line. |
 | [`Export-CCFEvidence`](#export-ccfevidence) | Packs logs, their rotated copies, their anchors and the result of checking them into one zip file. |
 | [`Get-CCFAnchor`](#get-ccfanchor) | Reads anchors written with Write-CCFAnchor (or in its "<kind> <text>" format by any program). |
 | [`Get-CCFChainAnchor`](#get-ccfchainanchor) | Reads the chain anchors that Register-CCFChainAnchor -EventLogSource wrote to the Windows Application log. |
@@ -75,6 +76,42 @@ Add-CCFFolderHash -Folder .\reports\20261126-101500
 ```
 
 Records the report folder, so changes to it show later.
+
+## ConvertTo-CCFSafeText
+
+Turns text written by something outside your script into one safe line.
+
+```powershell
+ConvertTo-CCFSafeText [[-Text] <string>] [[-MaxLength] <int>] [<CommonParameters>]
+```
+
+Control characters, including the escape character of terminal sequences, become spaces.
+Runs of spaces become one space, the result is trimmed, and a result longer than MaxLength is
+cut and ended with an ellipsis (…), so the whole text still fits in MaxLength characters.
+Use it before showing or storing text from program names, event messages or log lines
+that you do not control: it cannot change the console or split a line.
+
+| Parameter | Description |
+|---|---|
+| `-Text` | The text to clean. $null is treated as an empty string. |
+| `-MaxLength` | The longest result, ellipsis included. The default is 120. |
+
+**Example 1**
+
+```powershell
+ConvertTo-CCFSafeText -Text "first`tline`r`n`e[31mred"
+```
+
+Returns 'first line [31mred': the tab, the line break and the escape character become spaces,
+and the rest of the text stays.
+
+**Example 2**
+
+```powershell
+ConvertTo-CCFSafeText -Text ('x' * 200) -MaxLength 10
+```
+
+Returns 'xxxxxxxxx…' (nine characters and the ellipsis).
 
 ## Export-CCFEvidence
 

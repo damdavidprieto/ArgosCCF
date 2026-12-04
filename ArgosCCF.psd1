@@ -59,6 +59,7 @@
         'Get-CCFRedactionPattern'
         'Protect-CCFLogFile'
         'Set-CCFRedactionOption'
+        'ConvertTo-CCFSafeText'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

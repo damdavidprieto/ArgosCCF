@@ -147,7 +147,7 @@ function Get-CCFPath {
 # The Core files are dot-sourced into this module's scope, so their functions can call each
 # other and are exported only through the list below (and the manifest).
 $corePath = Join-Path $PSScriptRoot 'Core'
-foreach ($coreFile in 'Redaction.ps1', 'Logging.ps1') { . (Join-Path $corePath $coreFile) }
+foreach ($coreFile in 'Redaction.ps1', 'Logging.ps1', 'Utilities.ps1') { . (Join-Path $corePath $coreFile) }
 
 Initialize-CCFEnvironment
 
@@ -167,5 +167,5 @@ Export-ModuleMember -Function @(
     'Get-CCFLogWriter', 'Wait-CCFLogWriter', 'Stop-CCFLogWriter',
     'Protect-CCFSensitiveData', 'Test-CCFEntropyContent', 'Test-CCFHealth',
     'Register-CCFSecret', 'Unregister-CCFSecret', 'Register-CCFRedactionPattern', 'Unregister-CCFRedactionPattern',
-    'Get-CCFRedactionPattern', 'Protect-CCFLogFile'
+    'Get-CCFRedactionPattern', 'Protect-CCFLogFile', 'ConvertTo-CCFSafeText'
 )
