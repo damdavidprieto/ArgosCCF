@@ -30,8 +30,8 @@ env:
   PSSCRIPTANALYZER_VERSION: '1.25.0'
   # A command from the module, run in a new session to prove auto-loading works.
   SMOKE_TEST: "Write-CCFLogInfo 'Auto-loaded'; if ((Test-CCFHealth).Status -ne 'OK') { throw 'Test-CCFHealth did not report OK' }"
-  # Run on the package built on Windows: it loads with its 45 exported functions, and a log line can be written.
-  PACKAGE_CHECK: "Import-Module ./package/ArgosCCF/ArgosCCF.psd1; if ((Get-Command -Module ArgosCCF).Count -ne 45) { throw 'Unexpected number of commands' }; Write-CCFLogInfo 'Package check'"
+  # Run on the package built on Windows: it loads with its 46 exported functions, and a log line can be written.
+  PACKAGE_CHECK: "Import-Module ./package/ArgosCCF/ArgosCCF.psd1; if ((Get-Command -Module ArgosCCF).Count -ne 46) { throw 'Unexpected number of commands' }; Write-CCFLogInfo 'Package check'"
 
 jobs:
   test:

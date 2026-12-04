@@ -48,3 +48,64 @@ function ConvertTo-CCFSafeText {
 
     return $clean.Substring(0, $MaxLength - 1).TrimEnd() + '…'
 }
+
+function Read-CCFWinEvent {
+    <#
+    .SYNOPSIS
+        Reads Windows event log entries and returns an empty list when nothing matches.
+
+    .DESCRIPTION
+        A wrapper around Get-WinEvent. Get-WinEvent reports "no events were found" as an error;
+        this function returns an empty list for that case only. Any other error (an unreadable
+        log, access denied, a malformed query) is not hidden: it is thrown as usual.
+        Use -LogName with -FilterXPath, or -FilterHashtable, as Get-WinEvent does. Windows only.
+
+    .PARAMETER LogName
+        The log to read, for example 'System'. Used with -FilterXPath.
+
+    .PARAMETER FilterXPath
+        An XPath filter for the log. The default is '*', which matches every event.
+
+    .PARAMETER FilterHashtable
+        A Get-WinEvent filter, for example @{ LogName = 'System'; Id = 7036 }.
+
+    .PARAMETER MaxEvents
+        The most events to return. The default is 100.
+
+    .EXAMPLE
+        Read-CCFWinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2 } -MaxEvents 10
+
+        Returns up to ten error events from the Application log, or an empty list when there are none.
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'XPath')]
+    [OutputType([object[]])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', '', Justification = 'Windows only: Get-WinEvent is missing on other systems and that error is rethrown.')]
+    param(
+        [Parameter(Mandatory, ParameterSetName = 'XPath')]
+        [string]$LogName,
+
+        [Parameter(ParameterSetName = 'XPath')]
+        [string]$FilterXPath = '*',
+
+        [Parameter(Mandatory, ParameterSetName = 'Hashtable')]
+        [hashtable]$FilterHashtable,
+
+        [ValidateRange(1, 100000)]
+        [int]$MaxEvents = 100
+    )
+
+    $query = if ($PSCmdlet.ParameterSetName -eq 'Hashtable') {
+        @{ FilterHashtable = $FilterHashtable }
+    }
+    else {
+        @{ LogName = $LogName; FilterXPath = $FilterXPath }
+    }
+
+    try {
+        return @(Get-WinEvent @query -MaxEvents $MaxEvents -ErrorAction Stop)
+    }
+    catch {
+        if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { return @() }
+        throw
+    }
+}

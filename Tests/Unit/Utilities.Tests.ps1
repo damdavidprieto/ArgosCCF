@@ -34,3 +34,48 @@ Describe 'ConvertTo-CCFSafeText' {
         { ConvertTo-CCFSafeText -Text 'a' -MaxLength 0 } | Should -Throw
     }
 }
+
+Describe 'Read-CCFWinEvent' {
+    It 'returns the events Get-WinEvent finds, with the query and MaxEvents passed on' -Tag 'EventLog' {
+        Mock -ModuleName ArgosCCF Get-WinEvent { [pscustomobject]@{ Id = 1 }; [pscustomobject]@{ Id = 2 } }
+
+        $events = @(Read-CCFWinEvent -LogName 'Application' -FilterXPath '*[System[EventID=1]]' -MaxEvents 5)
+
+        $events.Count | Should -Be 2
+        Should -Invoke -ModuleName ArgosCCF Get-WinEvent -Times 1 -ParameterFilter {
+            $LogName -eq 'Application' -and $FilterXPath -eq '*[System[EventID=1]]' -and $MaxEvents -eq 5
+        }
+    }
+
+    It 'passes a FilterHashtable through unchanged' -Tag 'EventLog' {
+        Mock -ModuleName ArgosCCF Get-WinEvent { [pscustomobject]@{ Id = 7036 } }
+
+        $null = Read-CCFWinEvent -FilterHashtable @{ LogName = 'System'; Id = 7036 }
+
+        Should -Invoke -ModuleName ArgosCCF Get-WinEvent -Times 1 -ParameterFilter {
+            $FilterHashtable.LogName -eq 'System' -and $FilterHashtable.Id -eq 7036 -and $null -eq $LogName
+        }
+    }
+
+    It 'returns an empty list when no events match' -Tag 'EventLog' {
+        Mock -ModuleName ArgosCCF Get-WinEvent {
+            throw [System.Management.Automation.ErrorRecord]::new(
+                [System.Exception]::new('No events were found that match the specified selection criteria.'),
+                'NoMatchingEventsFound,Microsoft.PowerShell.Commands.GetWinEventCommand',
+                [System.Management.Automation.ErrorCategory]::ObjectNotFound, $null)
+        }
+
+        @(Read-CCFWinEvent -LogName 'Application').Count | Should -Be 0
+    }
+
+    It 'throws other errors instead of hiding them' -Tag 'EventLog' {
+        Mock -ModuleName ArgosCCF Get-WinEvent {
+            throw [System.Management.Automation.ErrorRecord]::new(
+                [System.UnauthorizedAccessException]::new('Access is denied.'),
+                'UnauthorizedAccessException,Microsoft.PowerShell.Commands.GetWinEventCommand',
+                [System.Management.Automation.ErrorCategory]::PermissionDenied, $null)
+        }
+
+        { Read-CCFWinEvent -LogName 'Security' } | Should -Throw
+    }
+}

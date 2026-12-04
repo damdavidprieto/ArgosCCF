@@ -19,6 +19,7 @@ Generated from the comment-based help by `Docs/New-ApiReference.ps1`. In PowerSh
 | [`New-CCFChainKey`](#new-ccfchainkey) | Creates the key that signs chained logs, readable only by the account that creates it, or by the accounts given. |
 | [`Protect-CCFLogFile`](#protect-ccflogfile) | Writes a redacted copy of a log or transcript file. |
 | [`Protect-CCFSensitiveData`](#protect-ccfsensitivedata) | Returns a copy of the data with passwords, tokens, keys and other secrets replaced by [REDACTED]. |
+| [`Read-CCFWinEvent`](#read-ccfwinevent) | Reads Windows event log entries and returns an empty list when nothing matches. |
 | [`Register-CCFChainAnchor`](#register-ccfchainanchor) | Runs a script block with every new chain head, to save it where the program that writes the log cannot change it. |
 | [`Register-CCFLogProvider`](#register-ccflogprovider) | Sends log entries to your own script block instead of the default console output. |
 | [`Register-CCFRedactionPattern`](#register-ccfredactionpattern) | Adds a regular expression whose matches are redacted, for secret formats specific to your environment. |
@@ -605,6 +606,36 @@ Write-PSFMessage -Message (Protect-CCFSensitiveData "Calling $uri with $headers"
 ```
 
 Redacts the message before PSFramework writes it.
+
+## Read-CCFWinEvent
+
+Reads Windows event log entries and returns an empty list when nothing matches.
+
+```powershell
+Read-CCFWinEvent -LogName <string> [-FilterXPath <string>] [-MaxEvents <int>] [<CommonParameters>]
+
+Read-CCFWinEvent -FilterHashtable <hashtable> [-MaxEvents <int>] [<CommonParameters>]
+```
+
+A wrapper around Get-WinEvent. Get-WinEvent reports "no events were found" as an error;
+this function returns an empty list for that case only. Any other error (an unreadable
+log, access denied, a malformed query) is not hidden: it is thrown as usual.
+Use -LogName with -FilterXPath, or -FilterHashtable, as Get-WinEvent does. Windows only.
+
+| Parameter | Description |
+|---|---|
+| `-LogName` | The log to read, for example 'System'. Used with -FilterXPath. |
+| `-FilterXPath` | An XPath filter for the log. The default is '*', which matches every event. |
+| `-FilterHashtable` | A Get-WinEvent filter, for example @{ LogName = 'System'; Id = 7036 }. |
+| `-MaxEvents` | The most events to return. The default is 100. |
+
+**Example 1**
+
+```powershell
+Read-CCFWinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2 } -MaxEvents 10
+```
+
+Returns up to ten error events from the Application log, or an empty list when there are none.
 
 ## Register-CCFChainAnchor
 
