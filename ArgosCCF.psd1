@@ -61,6 +61,7 @@
         'Set-CCFRedactionOption'
         'ConvertTo-CCFSafeText'
         'Read-CCFWinEvent'
+        'Update-CCFInventory'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

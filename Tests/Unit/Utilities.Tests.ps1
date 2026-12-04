@@ -79,3 +79,109 @@ Describe 'Read-CCFWinEvent' {
         { Read-CCFWinEvent -LogName 'Security' } | Should -Throw
     }
 }
+
+Describe 'Update-CCFInventory' {
+    BeforeAll {
+        $start = [datetime]'2026-01-01T10:00:00'
+        $day = [datetime]'2026-01-02T10:00:00'
+    }
+
+    It 'adds every item on the first run and records when it was first seen' -Tag 'CrossPlatform' {
+        $result = Update-CCFInventory -Present @(@{ Name = 'disk0'; Size = 100 }, @{ Name = 'disk1'; Size = 200 }) -Key Name -Now $start
+
+        $result.Added.Count | Should -Be 2
+        $result.Removed.Count | Should -Be 0
+        $result.Known.Count | Should -Be 2
+        $result.Known[0].present | Should -BeTrue
+        $result.Known[0].firstSeen | Should -Be $start
+        $result.Known[0].lastSeen | Should -Be $start
+    }
+
+    It 'reports items that disappeared and keeps them as absent in Known' -Tag 'CrossPlatform' {
+        $first = Update-CCFInventory -Present @(@{ Name = 'disk0' }, @{ Name = 'disk1' }) -Key Name -Now $start
+        $second = Update-CCFInventory -Known $first.Known -Present @(@{ Name = 'disk0' }) -Key Name -Now $day
+
+        $second.Removed.Name | Should -Be 'disk1'
+        $second.Removed[0].present | Should -BeFalse
+        $absent = $second.Known | Where-Object Name -eq 'disk1'
+        $absent.present | Should -BeFalse
+        $absent.lastSeen | Should -Be $start
+    }
+
+    It 'reports new items as added in a later run, and keeps the first-seen date of the old ones' -Tag 'CrossPlatform' {
+        $first = Update-CCFInventory -Present @(@{ Name = 'disk0' }) -Key Name -Now $start
+        $second = Update-CCFInventory -Known $first.Known -Present @(@{ Name = 'disk0' }, @{ Name = 'disk2' }) -Key Name -Now $day
+
+        $second.Added.Name | Should -Be 'disk2'
+        $kept = $second.Known | Where-Object Name -eq 'disk0'
+        $kept.firstSeen | Should -Be $start
+        $kept.lastSeen | Should -Be $day
+    }
+
+    It 'reports known items that come back as returned' -Tag 'CrossPlatform' {
+        $first = Update-CCFInventory -Present @(@{ Name = 'disk0' }, @{ Name = 'disk1' }) -Key Name -Now $start
+        $gone = Update-CCFInventory -Known $first.Known -Present @(@{ Name = 'disk0' }) -Key Name -Now $day
+        $back = Update-CCFInventory -Known $gone.Known -Present @(@{ Name = 'disk0' }, @{ Name = 'disk1' }) -Key Name -Now $day.AddDays(1)
+
+        $back.Returned.Name | Should -Be 'disk1'
+        $back.Returned[0].present | Should -BeTrue
+        $back.Returned[0].firstSeen | Should -Be $start
+        $back.Added.Count | Should -Be 0
+    }
+
+    It 'reports items that stay but change a property, and names the properties' -Tag 'CrossPlatform' {
+        $first = Update-CCFInventory -Present @(@{ Name = 'disk0'; Size = 100; Model = 'A' }) -Key Name -Now $start
+        $second = Update-CCFInventory -Known $first.Known -Present @(@{ Name = 'disk0'; Size = 200; Model = 'A' }) -Key Name -Now $day
+
+        $second.Changed.Count | Should -Be 1
+        $second.Changed[0].Key | Should -Be 'disk0'
+        $second.Changed[0].Properties | Should -Be @('Size')
+        $second.Known[0].Size | Should -Be 200
+    }
+
+    It 'reports a property that was added or removed as a change' -Tag 'CrossPlatform' {
+        $first = Update-CCFInventory -Present @(@{ Name = 'disk0'; Size = 100 }) -Key Name -Now $start
+        $second = Update-CCFInventory -Known $first.Known -Present @(@{ Name = 'disk0'; Model = 'B' }) -Key Name -Now $day
+
+        ($second.Changed[0].Properties | Sort-Object) | Should -Be @('Model', 'Size')
+    }
+
+    It 'reports nothing as changed when nothing differs' -Tag 'CrossPlatform' {
+        $first = Update-CCFInventory -Present @(@{ Name = 'disk0'; Size = 100 }) -Key Name -Now $start
+        $second = Update-CCFInventory -Known $first.Known -Present @(@{ Name = 'disk0'; Size = 100 }) -Key Name -Now $day
+
+        $second.Changed.Count | Should -Be 0
+        $second.Added.Count | Should -Be 0
+        $second.Removed.Count | Should -Be 0
+    }
+
+    It 'drops absent items that have been gone longer than ForgetDays' -Tag 'CrossPlatform' {
+        $first = Update-CCFInventory -Present @(@{ Name = 'old' }, @{ Name = 'disk0' }) -Key Name -Now $start
+        $second = Update-CCFInventory -Known $first.Known -Present @(@{ Name = 'disk0' }) -Key Name -Now $day -ForgetDays 30
+        $third = Update-CCFInventory -Known $second.Known -Present @(@{ Name = 'disk0' }) -Key Name -Now $start.AddDays(31) -ForgetDays 30
+
+        $second.Known.Name | Should -Contain 'old'
+        $third.Known.Name | Should -Not -Contain 'old'
+        $third.Known.Name | Should -Contain 'disk0'
+    }
+
+    It 'matches the key without regard to case' -Tag 'CrossPlatform' {
+        $first = Update-CCFInventory -Present @(@{ Name = 'Disk0' }) -Key Name -Now $start
+        $second = Update-CCFInventory -Known $first.Known -Present @(@{ Name = 'disk0' }) -Key Name -Now $day
+
+        $second.Added.Count | Should -Be 0
+        $second.Removed.Count | Should -Be 0
+    }
+
+    It 'does not change the Known value it was given' -Tag 'CrossPlatform' {
+        $first = Update-CCFInventory -Present @(@{ Name = 'disk0' }) -Key Name -Now $start
+        $null = Update-CCFInventory -Known $first.Known -Present @() -Key Name -Now $day
+
+        $first.Known[0].present | Should -BeTrue
+    }
+
+    It 'throws when an item has no key or a key appears twice' -Tag 'CrossPlatform' {
+        { Update-CCFInventory -Present @(@{ Size = 1 }) -Key Name } | Should -Throw
+        { Update-CCFInventory -Present @(@{ Name = 'a' }, @{ Name = 'a' }) -Key Name } | Should -Throw
+    }
+}

@@ -109,3 +109,189 @@ function Read-CCFWinEvent {
         throw
     }
 }
+
+function Update-CCFInventory {
+    <#
+    .SYNOPSIS
+        Works out what appeared, disappeared, came back or changed since the last inventory.
+
+    .DESCRIPTION
+        Pure: it compares the previous inventory (Known) with the current list (Present) and returns
+        the new inventory and the differences. It writes nothing. Keep the Known value yourself (in a
+        log, a file or a variable) and pass it back the next time.
+
+        Each entry of Known has the item's properties, plus firstSeen (when it first appeared),
+        lastSeen (the last time it was in a list) and present ($true when it was in the last list).
+        Entries absent for longer than ForgetDays are dropped from Known.
+
+        The returned object has:
+          Known     the new inventory: the current items with their current properties, and the items
+                    that are absent (present = $false).
+          Added     items never seen before.
+          Returned  known items that were absent and are present again.
+          Removed   items that were present and are not any more.
+          Changed   items present before and now whose properties differ. Each one is an object with
+                    Key and Properties (the names of the properties that changed, or were added or removed).
+
+    .PARAMETER Known
+        The Known value of the previous call, or nothing the first time.
+
+    .PARAMETER Present
+        The items found now: objects or hashtables that have the Key property.
+
+    .PARAMETER Key
+        The property that identifies an item, for example 'Name' or 'DeviceID'. Compared without case.
+
+    .PARAMETER Now
+        The time of this inventory. The default is the current time.
+
+    .PARAMETER ForgetDays
+        How many days an absent item is kept in Known. The default is 365.
+
+    .EXAMPLE
+        $first = Update-CCFInventory -Present @(@{ Name = 'disk0'; Size = 100 }) -Key Name
+        $second = Update-CCFInventory -Known $first.Known -Present @(@{ Name = 'disk0'; Size = 200 }) -Key Name
+
+        $second.Changed lists disk0 with the property Size.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Pure: it returns the new inventory and writes nothing.')]
+    param(
+        [AllowNull()]
+        [object[]]$Known,
+
+        [AllowNull()]
+        [object[]]$Present,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Key,
+
+        [datetime]$Now = (Get-Date),
+
+        [ValidateRange(1, 36500)]
+        [int]$ForgetDays = 365
+    )
+
+    $cutoff = $Now.AddDays(-$ForgetDays)
+
+    $previous = @{}
+    $previousOrder = [System.Collections.Generic.List[string]]::new()
+    foreach ($entry in @($Known | Where-Object { $null -ne $_ })) {
+        $record = ConvertTo-CCFInventoryRecord -InputObject $entry -Key $Key
+        $id = [string]$record.PSObject.Properties[$Key].Value
+        if ($previous.ContainsKey($id)) { throw "The Known inventory lists '$id' more than once." }
+        $previous[$id] = $record
+        $previousOrder.Add($id)
+    }
+
+    $currentItems = [System.Collections.Generic.List[pscustomobject]]::new()
+    $currentIds = @{}
+    foreach ($item in @($Present | Where-Object { $null -ne $_ })) {
+        $record = ConvertTo-CCFInventoryRecord -InputObject $item -Key $Key
+        $id = [string]$record.PSObject.Properties[$Key].Value
+        if ($currentIds.ContainsKey($id)) { throw "The Present list has '$id' more than once." }
+        $currentIds[$id] = $true
+        $currentItems.Add($record)
+    }
+
+    $inventory = [System.Collections.Generic.List[pscustomobject]]::new()
+    $added = [System.Collections.Generic.List[pscustomobject]]::new()
+    $returned = [System.Collections.Generic.List[pscustomobject]]::new()
+    $removed = [System.Collections.Generic.List[pscustomobject]]::new()
+    $changed = [System.Collections.Generic.List[pscustomobject]]::new()
+
+    foreach ($item in $currentItems) {
+        $id = [string]$item.PSObject.Properties[$Key].Value
+        $old = $previous[$id]
+        if ($null -eq $old) {
+            $record = Get-CCFInventoryRecord -Item $item -FirstSeen $Now -LastSeen $Now -Present $true
+            $added.Add($record)
+        }
+        else {
+            $firstSeen = if ($old.PSObject.Properties['firstSeen'] -and $old.firstSeen) { [datetime]$old.firstSeen } else { $Now }
+            $record = Get-CCFInventoryRecord -Item $item -FirstSeen $firstSeen -LastSeen $Now -Present $true
+            if ($old.present -ne $true) {
+                $returned.Add($record)
+            }
+            else {
+                $properties = Get-CCFChangedProperty -Old $old -New $item
+                if ($properties.Count -gt 0) { $changed.Add([pscustomobject]@{ Key = $id; Properties = $properties }) }
+            }
+        }
+        $inventory.Add($record)
+    }
+
+    foreach ($id in $previousOrder) {
+        if ($currentIds.ContainsKey($id)) { continue }
+        $old = $previous[$id]
+        $lastSeen = if ($old.PSObject.Properties['lastSeen'] -and $old.lastSeen) { [datetime]$old.lastSeen } else { $Now }
+        $firstSeen = if ($old.PSObject.Properties['firstSeen'] -and $old.firstSeen) { [datetime]$old.firstSeen } else { $lastSeen }
+        $record = Get-CCFInventoryRecord -Item $old -FirstSeen $firstSeen -LastSeen $lastSeen -Present $false
+        if ($old.present -eq $true) { $removed.Add($record) }
+        if ($lastSeen -ge $cutoff) { $inventory.Add($record) }
+    }
+
+    return [pscustomobject]@{
+        Known    = @($inventory)
+        Added    = @($added)
+        Returned = @($returned)
+        Removed  = @($removed)
+        Changed  = @($changed)
+    }
+}
+
+function ConvertTo-CCFInventoryRecord {
+    # Returns the item as an object with the Key property, or throws when the key is missing.
+    param(
+        [Parameter(Mandatory)][object]$InputObject,
+        [Parameter(Mandatory)][string]$Key
+    )
+
+    $record = if ($InputObject -is [System.Collections.IDictionary]) { [pscustomobject]$InputObject } else { $InputObject }
+    $value = $record.PSObject.Properties[$Key]
+    if ($null -eq $value -or [string]::IsNullOrEmpty([string]$value.Value)) {
+        throw [System.ArgumentException]::new("An inventory item has no value for '$Key'.")
+    }
+    return [pscustomobject]$record
+}
+
+function Get-CCFInventoryRecord {
+    # The item's properties, then firstSeen, lastSeen and present.
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Item,
+        [Parameter(Mandatory)][datetime]$FirstSeen,
+        [Parameter(Mandatory)][datetime]$LastSeen,
+        [Parameter(Mandatory)][bool]$Present
+    )
+
+    $record = [ordered]@{}
+    foreach ($property in $Item.PSObject.Properties) {
+        if ($property.Name -notin 'firstSeen', 'lastSeen', 'present') { $record[$property.Name] = $property.Value }
+    }
+    $record['firstSeen'] = $FirstSeen
+    $record['lastSeen'] = $LastSeen
+    $record['present'] = $Present
+    return [pscustomobject]$record
+}
+
+function Get-CCFChangedProperty {
+    # Names of the properties (ignoring the bookkeeping ones) whose values differ, appear or disappear.
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Old,
+        [Parameter(Mandatory)][pscustomobject]$New
+    )
+
+    $names = @($Old.PSObject.Properties.Name + $New.PSObject.Properties.Name |
+            Where-Object { $_ -notin 'firstSeen', 'lastSeen', 'present' } |
+            Select-Object -Unique)
+
+    $differences = foreach ($name in $names) {
+        $oldProperty = $Old.PSObject.Properties[$name]
+        $newProperty = $New.PSObject.Properties[$name]
+        if (($null -eq $oldProperty) -ne ($null -eq $newProperty)) { $name; continue }
+        if ("$($oldProperty.Value)" -cne "$($newProperty.Value)") { $name }
+    }
+    return @($differences | Where-Object { $null -ne $_ })
+}

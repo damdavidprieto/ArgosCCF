@@ -37,6 +37,7 @@ Generated from the comment-based help by `Docs/New-ApiReference.ps1`. In PowerSh
 | [`Test-CCFLogChain`](#test-ccflogchain) | Checks that nobody has changed, inserted or deleted lines of a log written with Initialize-CCFLogger -Chain. |
 | [`Unregister-CCFRedactionPattern`](#unregister-ccfredactionpattern) | Removes a pattern added with Register-CCFRedactionPattern. |
 | [`Unregister-CCFSecret`](#unregister-ccfsecret) | Removes values registered with Register-CCFSecret. |
+| [`Update-CCFInventory`](#update-ccfinventory) | Works out what appeared, disappeared, came back or changed since the last inventory. |
 | [`Wait-CCFLogWriter`](#wait-ccflogwriter) | Waits until every log entry queued so far has been written to disk. |
 | [`Write-CCFAnchor`](#write-ccfanchor) | Writes an anchor of your own to the Windows Application log: a kind and a text, with your source and event ID. |
 | [`Write-CCFAuditRecord`](#write-ccfauditrecord) | Records who did what, on which resource, in CCF_Audit.log. |
@@ -1206,6 +1207,48 @@ Unregister-CCFSecret -All
 ```
 
 Forgets every registered secret.
+
+## Update-CCFInventory
+
+Works out what appeared, disappeared, came back or changed since the last inventory.
+
+```powershell
+Update-CCFInventory [[-Known] <Object[]>] [[-Present] <Object[]>] [-Key] <string> [[-Now] <datetime>] [[-ForgetDays] <int>] [<CommonParameters>]
+```
+
+Pure: it compares the previous inventory (Known) with the current list (Present) and returns
+the new inventory and the differences. It writes nothing. Keep the Known value yourself (in a
+log, a file or a variable) and pass it back the next time.
+
+Each entry of Known has the item's properties, plus firstSeen (when it first appeared),
+lastSeen (the last time it was in a list) and present ($true when it was in the last list).
+Entries absent for longer than ForgetDays are dropped from Known.
+
+The returned object has:
+Known     the new inventory: the current items with their current properties, and the items
+that are absent (present = $false).
+Added     items never seen before.
+Returned  known items that were absent and are present again.
+Removed   items that were present and are not any more.
+Changed   items present before and now whose properties differ. Each one is an object with
+Key and Properties (the names of the properties that changed, or were added or removed).
+
+| Parameter | Description |
+|---|---|
+| `-Known` | The Known value of the previous call, or nothing the first time. |
+| `-Present` | The items found now: objects or hashtables that have the Key property. |
+| `-Key` | The property that identifies an item, for example 'Name' or 'DeviceID'. Compared without case. |
+| `-Now` | The time of this inventory. The default is the current time. |
+| `-ForgetDays` | How many days an absent item is kept in Known. The default is 365. |
+
+**Example 1**
+
+```powershell
+$first = Update-CCFInventory -Present @(@{ Name = 'disk0'; Size = 100 }) -Key Name
+$second = Update-CCFInventory -Known $first.Known -Present @(@{ Name = 'disk0'; Size = 200 }) -Key Name
+```
+
+$second.Changed lists disk0 with the property Size.
 
 ## Wait-CCFLogWriter
 
