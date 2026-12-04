@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-04
+
+### Added
+- `Read-CCFLogTail`: reads only the new complete lines of log files that another program writes and rotates. It
+  returns the lines and a `State` to pass to the next call, follows newer files in name order (`-MaxFiles`), skips
+  the oldest bytes when more than `-MaxBytes` are new, and opens the files without blocking their writer.
+- `ConvertTo-CCFSafeText`: turns text from outside (log lines, event messages, program names) into one safe line:
+  control characters become spaces and long text is cut with an ellipsis (`-MaxLength`).
+- `Update-CCFInventory`: compares the previous inventory with the current list and reports what was added, removed,
+  returned or changed (`Key` and `Properties`). It is a pure function: it writes nothing.
+- `Read-CCFWinEvent`: a `Get-WinEvent` wrapper that returns an empty list when no events match and throws every other
+  error.
+
 ## [3.0.0] - 2026-11-29
 
 ### Removed
