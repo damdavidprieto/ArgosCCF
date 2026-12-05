@@ -188,18 +188,24 @@ recomputing its hash and verifying the signature with a public key. The checker 
 - **Deleted lines and old copies.** A signature cannot show what is no longer in the file: lines removed from the end,
   the whole file deleted, or the file replaced by an older valid copy. Anchors (see above) and the last hash kept
   elsewhere (`Get-CCFLogChainHead`, `-ExpectedLastHash`) show those.
-- **The first line of a file checked without `-IncludeRotated`.** Its text is tied to the line before it, which is in a
-  rotated copy. Check with `-IncludeRotated` to cover it.
+- **The text of the first line of a file, checked without `-IncludeRotated`.** Its hash is not recomputed, because the
+  line before it is in a rotated copy, and the signature covers the hash, not the text. Changing that text and keeping
+  the hash and the signature passes this check (confirmed by a manual check, not by a test in the suite). `-IncludeRotated` checks the first line against
+  the genesis value, or against the end of the copy that rotation deleted, and catches the change. Signing the text
+  as well would close the gap without that option; this version does not do it.
 - **Lines written before the signing key was in use.** They are checked as chained lines only. A log that starts
   unsigned and is signed later verifies; one whose last lines are not signed does not (`LastLinesNotSigned`).
 - **Replacing the key.** `New-CCFSigningKey -Force` makes logs signed with the old key checkable only with the old
   public key. Keep every public key you used.
 - **Malware running as the signing account**, and the clock of the machine: lines carry the time the writer had.
 
-**Practical rules.** Create the key from an elevated session, give the signing service's account with `-Signer`, keep
-the public key file and its fingerprint where the checkers can read them, and anchor the heads with an event log
-source. Run `Test-CCFLogChain -IncludeRotated -PublicKeyPath ... -PublicKeyFingerprint ... -EventLogSource ...` to check
-all of it in one step. The codes it returns are listed in [Verification-Codes.md](Verification-Codes.md).
+**Practical rules.** Create the key from an elevated session, and keep its folder writable only by administrators, so
+that no ordinary account can replace the key file or the public key file. Give the signing service's account with
+`-Signer`, keep the public key file and its fingerprint where the checkers can read them, and anchor the heads with an
+event log source. Always check with `-PublicKeyPath` (or from a session that has the signing key): a check that is
+given no public key accepts a log that was rewritten without signatures. Run
+`Test-CCFLogChain -IncludeRotated -PublicKeyPath ... -PublicKeyFingerprint ... -EventLogSource ...` to check all of it
+in one step. The codes it returns are listed in [Verification-Codes.md](Verification-Codes.md).
 
 ## Checklist
 
