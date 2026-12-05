@@ -348,31 +348,55 @@ function ConvertTo-CCFHex {
     return [System.BitConverter]::ToString($Bytes).Replace('-', '').ToLowerInvariant()
 }
 
-# The signature of a chain hash: ECDSA (P-256) over the 32 bytes of the hash, r then s (IEEE P1363), in hexadecimal.
-# The chain hash already covers the text of the line and the line before it, so the signature covers both.
+# The digest a line signature covers: SHA-256 over a fixed tag, the chain hash and the text of the line. The chain hash
+# covers the line and the line before it, but the first line of a file has no line before it to check against, so the
+# text is bound here as well: changing the text breaks the signature whatever the hash says.
+function Get-CCFSignedDigest {
+    [CmdletBinding()]
+    [OutputType([byte[]])]
+    param(
+        [Parameter(Mandatory = $true)][string]$Hash,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text
+    )
+    $tag = [System.Text.Encoding]::ASCII.GetBytes('ArgosCCF line signature v2')
+    $hashBytes = ConvertFrom-CCFHex -Hex $Hash
+    $textBytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    $payload = [byte[]]::new($tag.Length + $hashBytes.Length + $textBytes.Length)
+    [Array]::Copy($tag, 0, $payload, 0, $tag.Length)
+    [Array]::Copy($hashBytes, 0, $payload, $tag.Length, $hashBytes.Length)
+    [Array]::Copy($textBytes, 0, $payload, $tag.Length + $hashBytes.Length, $textBytes.Length)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $digest = $sha.ComputeHash($payload) }
+    finally { $sha.Dispose() }
+    Write-Output -NoEnumerate -InputObject $digest
+}
+
+# The signature of a line: ECDSA (P-256) over its signed digest, r then s (IEEE P1363), in hexadecimal.
 function Get-CCFLineSignature {
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory = $true)][string]$Hash,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text,
         [Parameter(Mandatory = $true)][System.Security.Cryptography.ECDsa]$Signer
     )
     $format = [System.Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation
-    return ConvertTo-CCFHex -Bytes $Signer.SignHash((ConvertFrom-CCFHex -Hex $Hash), $format)
+    return ConvertTo-CCFHex -Bytes $Signer.SignHash((Get-CCFSignedDigest -Hash $Hash -Text $Text), $format)
 }
 
-# True when the signature is valid for the hash under one of the public keys. A malformed signature is not valid.
+# True when the signature is valid for the line under one of the public keys. A malformed signature is not valid.
 function Test-CCFLineSignature {
     [CmdletBinding()]
     [OutputType([bool])]
     param(
         [Parameter(Mandatory = $true)][string]$Hash,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text,
         [Parameter(Mandatory = $true)][string]$Signature,
         [object[]]$PublicKeys
     )
     if ($Signature.Length -ne 128) { return $false }
     $format = [System.Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation
-    $digest = ConvertFrom-CCFHex -Hex $Hash
+    $digest = Get-CCFSignedDigest -Hash $Hash -Text $Text
     $bytes = ConvertFrom-CCFHex -Hex $Signature
     foreach ($key in @($PublicKeys)) {
         try { $valid = [bool]$key.VerifyHash($digest, $bytes, $format) }
@@ -509,7 +533,7 @@ function Add-CCFChainToText {
         $isJson = $line.StartsWith('{') -and $line.EndsWith('}')
         if ($signer) {
             # Signed lines keep the plain chain hash, so the chain can be recomputed; the signature proves who wrote it.
-            $signature = Get-CCFLineSignature -Hash $hash -Signer $signer
+            $signature = Get-CCFLineSignature -Hash $hash -Text $line -Signer $signer
             $chained = if ($isJson) { $line.Substring(0, $line.Length - 1) + ",""Chain"":""$hash"",""Sig"":""$signature""}" } else { "$line #chain=$hash #sig=$signature" }
         }
         else {
@@ -1610,7 +1634,7 @@ function Test-CCFChainSequence {
                 return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
             }
             # A signed line whose hash was recomputed by someone without the signing key: the signature does not match.
-            if ($part.Kind -eq 'sig' -and -not (Test-CCFLineSignature -Hash $part.Hash -Signature $part.Signature -PublicKeys $PublicKeys)) {
+            if ($part.Kind -eq 'sig' -and -not (Test-CCFLineSignature -Hash $part.Hash -Text $part.Text -Signature $part.Signature -PublicKeys $PublicKeys)) {
                 Set-CCFChainFailure -Result $Result -Code 'SignatureInvalid' -Reason 'The signature of the line does not match the public key: it was not written with the signing key, or it was changed.' -BrokenAt $where -Data @{ File = $file; Line = $number; Hash = $part.Hash }
                 return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
             }

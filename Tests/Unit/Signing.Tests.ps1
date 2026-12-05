@@ -112,6 +112,19 @@ Describe 'Signed chained logs' {
         $r.ReasonData.Line | Should -Be 2
     }
 
+    It 'reports SignatureInvalid for a changed first line, without -IncludeRotated, because the signature covers the text' -Tag 'CrossPlatform' {
+        $log = New-SignedLog 'firstline' $script:key
+        $lines = @(Get-Content -LiteralPath $log)
+        # The hash and the signature of line 1 are kept; only its text changes. The chain cannot check line 1 alone.
+        $lines[0] = $lines[0].Replace('Change1', 'Change9')
+        Set-Content -LiteralPath $log -Value $lines
+
+        $r = Test-CCFLogChain -Path $log -PublicKeyPath $script:publicKey
+        $r.Valid | Should -BeFalse
+        $r.ReasonCode | Should -Be 'SignatureInvalid'
+        $r.ReasonData.Line | Should -Be 1
+    }
+
     It 'reports SignatureInvalid when another key made the signatures' -Tag 'CrossPlatform' {
         $log = New-SignedLog 'otherkey' $script:key
         $other = New-TestSigningKey
@@ -155,8 +168,8 @@ Describe 'Signed chained logs' {
     It 'never accepts a malformed signature' -Tag 'CrossPlatform' {
         InModuleScope ArgosCCF -Parameters @{ K = $script:key } {
             param($K)
-            Test-CCFLineSignature -Hash ('ab' * 32) -Signature 'abcd' -PublicKeys @($K) | Should -BeFalse
-            Test-CCFLineSignature -Hash ('ab' * 32) -Signature ('00' * 64) -PublicKeys @($K) | Should -BeFalse
+            Test-CCFLineSignature -Hash ('ab' * 32) -Text 'x' -Signature 'abcd' -PublicKeys @($K) | Should -BeFalse
+            Test-CCFLineSignature -Hash ('ab' * 32) -Text 'x' -Signature ('00' * 64) -PublicKeys @($K) | Should -BeFalse
         }
     }
 
