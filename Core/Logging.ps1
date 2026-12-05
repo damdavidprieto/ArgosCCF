@@ -277,6 +277,12 @@ $script:CCFChain.KeyPath = $null
 $script:CCFChain.KeyEntropy = [System.Text.Encoding]::UTF8.GetBytes('ArgosCCF chain key v1')
 # Start of a key file protected for the computer (New-CCFChainKey -Reader); without it, for the account that made it.
 $script:CCFChain.MachineKeyPrefix = [System.Text.Encoding]::ASCII.GetBytes('ArgosCCF-LM1:')
+# Signing keys (New-CCFSigningKey, Initialize-CCFLogger -SigningKeyPath): ECDSA P-256 with a public part anyone can read.
+# Signer is the private key loaded in this session, or $null. The private key file has its own prefix and entropy.
+$script:CCFChain.Signer = $null
+$script:CCFChain.SigningCurve = '1.2.840.10045.3.1.7'
+$script:CCFChain.SigningEntropy = [System.Text.Encoding]::UTF8.GetBytes('ArgosCCF signing key v1')
+$script:CCFChain.SigningPrefix = [System.Text.Encoding]::ASCII.GetBytes('ArgosCCF-SK1:')
 
 function Get-CCFChainHash {
     <#
@@ -299,16 +305,105 @@ function Get-CCFChainHash {
 function Split-CCFChainLine {
     <#
     .SYNOPSIS
-        Separates a log line into the text that was hashed and its chain hash ($null when the line has none).
-        Keyed is true for lines chained with a key (" #mac=" or "Mac" instead of " #chain=" or "Chain").
+        Separates a log line into the text that was hashed, its chain hash ($null when the line has none) and its kind.
+
+    .DESCRIPTION
+        Kind is 'chain' (" #chain=<hash>" or "Chain"), 'mac' (signed with a chain key, an HMAC: " #mac=<hash>" or "Mac") or
+        'sig' (signed with a signing key, ECDSA: " #chain=<hash> #sig=<signature>", or "Chain" and "Sig" in JSON).
+        Keyed is true for 'mac' and 'sig'. Signature is the signature of a 'sig' line, in hexadecimal, otherwise $null.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Line)
+    $m = [regex]::Match($Line, ' #chain=([0-9a-f]{64}) #sig=([0-9a-f]{128})$')
+    if ($m.Success) { return [pscustomobject]@{ Text = $Line.Substring(0, $m.Index); Hash = $m.Groups[1].Value; Kind = 'sig'; Keyed = $true; Signature = $m.Groups[2].Value } }
     $m = [regex]::Match($Line, ' #(chain|mac)=([0-9a-f]{64})$')
-    if ($m.Success) { return [pscustomobject]@{ Text = $Line.Substring(0, $m.Index); Hash = $m.Groups[2].Value; Keyed = $m.Groups[1].Value -eq 'mac' } }
+    if ($m.Success) {
+        $kind = if ($m.Groups[1].Value -eq 'mac') { 'mac' } else { 'chain' }
+        return [pscustomobject]@{ Text = $Line.Substring(0, $m.Index); Hash = $m.Groups[2].Value; Kind = $kind; Keyed = $kind -eq 'mac'; Signature = $null }
+    }
+    $m = [regex]::Match($Line, ',"Chain":"([0-9a-f]{64})","Sig":"([0-9a-f]{128})"\}$')
+    if ($m.Success) { return [pscustomobject]@{ Text = $Line.Substring(0, $m.Index) + '}'; Hash = $m.Groups[1].Value; Kind = 'sig'; Keyed = $true; Signature = $m.Groups[2].Value } }
     $m = [regex]::Match($Line, ',"(Chain|Mac)":"([0-9a-f]{64})"\}$')
-    if ($m.Success) { return [pscustomobject]@{ Text = $Line.Substring(0, $m.Index) + '}'; Hash = $m.Groups[2].Value; Keyed = $m.Groups[1].Value -ceq 'Mac' } }
-    return [pscustomobject]@{ Text = $Line; Hash = $null; Keyed = $false }
+    if ($m.Success) {
+        $kind = if ($m.Groups[1].Value -ceq 'Mac') { 'mac' } else { 'chain' }
+        return [pscustomobject]@{ Text = $Line.Substring(0, $m.Index) + '}'; Hash = $m.Groups[2].Value; Kind = $kind; Keyed = $kind -eq 'mac'; Signature = $null }
+    }
+    return [pscustomobject]@{ Text = $Line; Hash = $null; Kind = $null; Keyed = $false; Signature = $null }
+}
+
+# Hexadecimal text and bytes. The callers check the text with patterns first.
+function ConvertFrom-CCFHex {
+    [CmdletBinding()]
+    [OutputType([byte[]])]
+    param([Parameter(Mandatory = $true)][string]$Hex)
+    $bytes = [byte[]]::new([int]($Hex.Length / 2))
+    for ($i = 0; $i -lt $bytes.Length; $i++) { $bytes[$i] = [Convert]::ToByte($Hex.Substring($i * 2, 2), 16) }
+    Write-Output -NoEnumerate -InputObject $bytes
+}
+
+function ConvertTo-CCFHex {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory = $true)][byte[]]$Bytes)
+    return [System.BitConverter]::ToString($Bytes).Replace('-', '').ToLowerInvariant()
+}
+
+# The digest a line signature covers: SHA-256 over a fixed tag, the chain hash and the text of the line. The chain hash
+# covers the line and the line before it, but the first line of a file has no line before it to check against, so the
+# text is bound here as well: changing the text breaks the signature whatever the hash says.
+function Get-CCFSignedDigest {
+    [CmdletBinding()]
+    [OutputType([byte[]])]
+    param(
+        [Parameter(Mandatory = $true)][string]$Hash,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text
+    )
+    $tag = [System.Text.Encoding]::ASCII.GetBytes('ArgosCCF line signature v2')
+    $hashBytes = ConvertFrom-CCFHex -Hex $Hash
+    $textBytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    $payload = [byte[]]::new($tag.Length + $hashBytes.Length + $textBytes.Length)
+    [Array]::Copy($tag, 0, $payload, 0, $tag.Length)
+    [Array]::Copy($hashBytes, 0, $payload, $tag.Length, $hashBytes.Length)
+    [Array]::Copy($textBytes, 0, $payload, $tag.Length + $hashBytes.Length, $textBytes.Length)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $digest = $sha.ComputeHash($payload) }
+    finally { $sha.Dispose() }
+    Write-Output -NoEnumerate -InputObject $digest
+}
+
+# The signature of a line: ECDSA (P-256) over its signed digest, r then s (IEEE P1363), in hexadecimal.
+function Get-CCFLineSignature {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)][string]$Hash,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory = $true)][System.Security.Cryptography.ECDsa]$Signer
+    )
+    $format = [System.Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation
+    return ConvertTo-CCFHex -Bytes $Signer.SignHash((Get-CCFSignedDigest -Hash $Hash -Text $Text), $format)
+}
+
+# True when the signature is valid for the line under one of the public keys. A malformed signature is not valid.
+function Test-CCFLineSignature {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)][string]$Hash,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory = $true)][string]$Signature,
+        [object[]]$PublicKeys
+    )
+    if ($Signature.Length -ne 128) { return $false }
+    $format = [System.Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation
+    $digest = Get-CCFSignedDigest -Hash $Hash -Text $Text
+    $bytes = ConvertFrom-CCFHex -Hex $Signature
+    foreach ($key in @($PublicKeys)) {
+        try { $valid = [bool]$key.VerifyHash($digest, $bytes, $format) }
+        catch { $valid = $false }
+        if ($valid) { return $true }
+    }
+    return $false
 }
 
 # When rotation deletes the oldest copy of a chained log, the new file starts with a line that records the
@@ -411,8 +506,8 @@ function Get-CCFLastChainHash {
 function Add-CCFChainToText {
     <#
     .SYNOPSIS
-        Adds the chain hash to each line of Text, starting from the last hash of the file. Runs inside the file
-        lock (Add-CCFLogText -Chain), so concurrent writers chain in the order they write.
+        Adds the chain hash, and the signature when a signing key is set, to each line of Text, starting from the last hash
+        of the file. Runs inside the file lock (Add-CCFLogText -Chain), so concurrent writers chain in the order they write.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -424,6 +519,7 @@ function Add-CCFChainToText {
     $CCFChain = $script:CCFChain
     $previous = Get-CCFLastChainHash -Path $Path
     $key = $CCFChain.Key
+    $signer = $CCFChain.Signer
     $mark = if ($key) { 'mac' } else { 'chain' }
     $jsonMark = if ($key) { 'Mac' } else { 'Chain' }
     $out = [System.Text.StringBuilder]::new()
@@ -434,7 +530,15 @@ function Add-CCFChainToText {
             else { $line = "$line #id=$ChainId" }
         }
         $hash = Get-CCFChainHash -Previous $previous -Line $line -Key $key
-        $chained = if ($line.StartsWith('{') -and $line.EndsWith('}')) { $line.Substring(0, $line.Length - 1) + ",""$jsonMark"":""$hash""}" } else { "$line #$mark=$hash" }
+        $isJson = $line.StartsWith('{') -and $line.EndsWith('}')
+        if ($signer) {
+            # Signed lines keep the plain chain hash, so the chain can be recomputed; the signature proves who wrote it.
+            $signature = Get-CCFLineSignature -Hash $hash -Text $line -Signer $signer
+            $chained = if ($isJson) { $line.Substring(0, $line.Length - 1) + ",""Chain"":""$hash"",""Sig"":""$signature""}" } else { "$line #chain=$hash #sig=$signature" }
+        }
+        else {
+            $chained = if ($isJson) { $line.Substring(0, $line.Length - 1) + ",""$jsonMark"":""$hash""}" } else { "$line #$mark=$hash" }
+        }
         $null = $out.Append($chained).Append([Environment]::NewLine)
         $previous = $hash
     }
@@ -466,6 +570,208 @@ function Unprotect-CCFChainKey {
         $who = if ($machine) { 'it was made on another computer' } else { 'only the account that created it can use it' }
         throw "The chain key in $full cannot be read by this account: $who. $($_.Exception.Message)"
     }
+}
+
+function Read-CCFPublicKey {
+    <#
+    .SYNOPSIS
+        Reads the public key of a signing key: an ECDSA P-256 key in PEM ("BEGIN PUBLIC KEY"). It checks signed logs
+        and cannot sign anything.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Security.Cryptography.ECDsa])]
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $CCFChain = $script:CCFChain
+    $full = [System.IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($Path))
+    if (-not [System.IO.File]::Exists($full)) { throw "The public key file does not exist: $full" }
+    $match = [regex]::Match([System.IO.File]::ReadAllText($full, [System.Text.Encoding]::ASCII), '-----BEGIN PUBLIC KEY-----([A-Za-z0-9+/=\s]+)-----END PUBLIC KEY-----')
+    if (-not $match.Success) { throw "The file is not a PEM public key (BEGIN PUBLIC KEY): $full" }
+    $der = [System.Convert]::FromBase64String(($match.Groups[1].Value -replace '\s', ''))
+    $ecdsa = [System.Security.Cryptography.ECDsa]::Create()
+    try {
+        $read = 0
+        $ecdsa.ImportSubjectPublicKeyInfo($der, [ref]$read)
+        if ($read -ne $der.Length -or $ecdsa.ExportParameters($false).Curve.Oid.Value -ne $CCFChain.SigningCurve) { throw 'it is not an ECDSA P-256 key' }
+    }
+    catch {
+        $ecdsa.Dispose()
+        throw "The public key in $full cannot be used: $($_.Exception.Message)"
+    }
+    return $ecdsa
+}
+
+function Get-CCFPublicKeyFingerprint {
+    # SHA-256 (lowercase hex) of a public key's SubjectPublicKeyInfo: the value to give as -PublicKeyFingerprint.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory = $true)][System.Security.Cryptography.ECDsa]$Key)
+
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return ConvertTo-CCFHex -Bytes $sha.ComputeHash($Key.ExportSubjectPublicKeyInfo()) }
+    finally { $sha.Dispose() }
+}
+
+function Read-CCFSigningKey {
+    # The private key that New-CCFSigningKey wrote, for this account: its file permissions and DPAPI for the computer.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', '', Justification = 'Windows only: it throws on other systems first.')]
+    [CmdletBinding()]
+    [OutputType([System.Security.Cryptography.ECDsa])]
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $CCFChain = $script:CCFChain
+    if ($IsLinux -or $IsMacOS) { throw 'Signing keys are protected with Windows DPAPI and need Windows.' }
+    $full = [System.IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($Path))
+    if (-not [System.IO.File]::Exists($full)) { throw "The signing key file does not exist: $full" }
+    try { $bytes = [System.IO.File]::ReadAllBytes($full) }
+    catch { throw "The signing key in $full cannot be read by this account: its permissions do not include it. $($_.Exception.Message)" }
+    $prefix = $CCFChain.SigningPrefix
+    if ($bytes.Length -le $prefix.Length -or [System.Text.Encoding]::ASCII.GetString($bytes, 0, $prefix.Length) -cne [System.Text.Encoding]::ASCII.GetString($prefix)) {
+        throw "$full is not a signing key made by New-CCFSigningKey."
+    }
+    try { $der = [System.Security.Cryptography.ProtectedData]::Unprotect([byte[]]$bytes[$prefix.Length..($bytes.Length - 1)], $CCFChain.SigningEntropy, 'LocalMachine') }
+    catch { throw "The signing key in $full cannot be decrypted on this computer. $($_.Exception.Message)" }
+    $ecdsa = [System.Security.Cryptography.ECDsa]::Create()
+    try {
+        $read = 0
+        $ecdsa.ImportPkcs8PrivateKey($der, [ref]$read)
+        if ($ecdsa.ExportParameters($false).Curve.Oid.Value -ne $CCFChain.SigningCurve) { throw 'it is not an ECDSA P-256 key' }
+    }
+    catch {
+        $ecdsa.Dispose()
+        throw "The signing key in $full cannot be used: $($_.Exception.Message)"
+    }
+    finally { [Array]::Clear($der, 0, $der.Length) }
+    return $ecdsa
+}
+
+# Permissions for a key file: SYSTEM and Administrators have full control, the given accounts may read, and the
+# Administrators own it, so an account that is not an administrator cannot change the permissions to read it.
+function Get-CCFKeyFileSecurity {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', '', Justification = 'Windows only: it throws on other systems first.')]
+    [CmdletBinding()]
+    [OutputType([System.Security.AccessControl.FileSecurity])]
+    param([System.Security.Principal.SecurityIdentifier[]]$Readers)
+
+    $administrators = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl = [System.Security.AccessControl.FileSecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @([System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'), $administrators)) {
+        $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
+    }
+    foreach ($sid in @($Readers)) {
+        $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'Read', 'Allow'))
+    }
+    $acl.SetOwner($administrators)
+    return $acl
+}
+
+# Writes the private key: an empty file with its permissions set first, then the key protected for the computer.
+function Write-CCFSigningKeyFile {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', '', Justification = 'Windows only: it throws on other systems first.')]
+    [CmdletBinding()]
+    param([string]$Path, [byte[]]$Pkcs8, [System.Security.Principal.SecurityIdentifier[]]$Signers)
+
+    $CCFChain = $script:CCFChain
+    $null = [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($Path))
+    if ([System.IO.File]::Exists($Path)) { Remove-Item -LiteralPath $Path -Force }
+    [System.IO.File]::WriteAllBytes($Path, [byte[]]@())
+    Set-Acl -LiteralPath $Path -AclObject (Get-CCFKeyFileSecurity -Readers $Signers)
+    $protected = [System.Security.Cryptography.ProtectedData]::Protect($Pkcs8, $CCFChain.SigningEntropy, 'LocalMachine')
+    [System.IO.File]::WriteAllBytes($Path, [byte[]]($CCFChain.SigningPrefix + $protected))
+}
+
+# Writes the public key as PEM. Everyone may read it; only administrators may change it, so it cannot be replaced
+# by a copy that checks forged logs.
+function Write-CCFPublicKeyFile {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', '', Justification = 'Windows only: it throws on other systems first.')]
+    [CmdletBinding()]
+    param([string]$Path, [byte[]]$Spki)
+
+    $base64 = [System.Convert]::ToBase64String($Spki)
+    $lines = for ($i = 0; $i -lt $base64.Length; $i += 64) { $base64.Substring($i, [Math]::Min(64, $base64.Length - $i)) }
+    $pem = "-----BEGIN PUBLIC KEY-----`n" + ($lines -join "`n") + "`n-----END PUBLIC KEY-----`n"
+    $null = [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($Path))
+    if ([System.IO.File]::Exists($Path)) { Remove-Item -LiteralPath $Path -Force }
+    [System.IO.File]::WriteAllBytes($Path, [byte[]]@())
+    Set-Acl -LiteralPath $Path -AclObject (Get-CCFKeyFileSecurity -Readers @([System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')))
+    [System.IO.File]::WriteAllText($Path, $pem, [System.Text.Encoding]::ASCII)
+}
+
+function New-CCFSigningKey {
+    <#
+    .SYNOPSIS
+        Creates the key that signs chained logs: a private key only the signing accounts can read, and a public key anyone can read.
+
+    .DESCRIPTION
+        Creates an ECDSA P-256 key pair. The private key goes to -Path, protected for this computer with Windows DPAPI and
+        with permissions that let only SYSTEM, the Administrators and the -Signer accounts read it. The public key goes to
+        -PublicKeyPath as PEM, readable by every account and writable only by administrators. Initialize-CCFLogger
+        -SigningKeyPath then signs every chained line with the private key ("#chain=<hash> #sig=<signature>"), and
+        Test-CCFLogChain -PublicKeyPath checks the signatures with the public key alone.
+        Create it from an elevated (administrator) session, because the private key's owner must be the Administrators. Windows only.
+        Read Docs/Security.md for what this protects against and what it does not. Supports -WhatIf and -Confirm.
+
+    .PARAMETER Path
+        The private key file to create, outside the Logs folder.
+
+    .PARAMETER PublicKeyPath
+        The public key file to create. Give it to whoever checks the logs.
+
+    .PARAMETER Signer
+        Accounts (DOMAIN\user, user, or SIDs) that may read the private key to sign, besides SYSTEM and Administrators,
+        for example 'NT AUTHORITY\LOCAL SERVICE' for a service. Accounts that are not listed cannot read it.
+
+    .PARAMETER Force
+        Replace existing key files. Logs signed with the old key can then be checked only with the old public key.
+
+    .EXAMPLE
+        New-CCFSigningKey -Path 'C:\ProgramData\MyApp\signing.key' -PublicKeyPath 'C:\ProgramData\MyApp\signing.pub' -Signer 'NT AUTHORITY\LOCAL SERVICE'
+
+        Run as administrator. The service signs the logs; any account can check them with the .pub file.
+
+    .EXAMPLE
+        Test-CCFLogChain -Path $auditLog -IncludeRotated -PublicKeyPath 'C:\ProgramData\MyApp\signing.pub'
+
+        Checks the signed log with the public key only; the private key is not needed.
+
+    .OUTPUTS
+        An object with Path, PublicKeyPath and Fingerprint (SHA-256 of the public key, to pin it with -PublicKeyFingerprint).
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', '', Justification = 'Windows only: it throws on other systems first.')]
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$PublicKeyPath,
+        [string[]]$Signer,
+        [switch]$Force
+    )
+
+    $CCFChain = $script:CCFChain
+    if ($IsLinux -or $IsMacOS) { throw 'Signing keys are protected with Windows DPAPI and need Windows.' }
+    $privateFull = [System.IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($Path))
+    $publicFull = [System.IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($PublicKeyPath))
+    if ($privateFull -eq $publicFull) { throw 'The private and the public key need different files.' }
+    if (-not $Force -and ([System.IO.File]::Exists($privateFull) -or [System.IO.File]::Exists($publicFull))) {
+        throw "A signing key file already exists: $privateFull or $publicFull. Replacing it makes the logs signed with it impossible to check with the new key; use -Force to do it anyway."
+    }
+    $elevated = ([System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $elevated) { throw 'Create the signing key from an elevated (administrator) session: its files must be owned by the Administrators.' }
+    # Every account is checked before anything is written.
+    $signers = @(Resolve-CCFChainKeyReader -Reader $Signer)
+    if (-not $PSCmdlet.ShouldProcess($privateFull, 'Create signing key')) { return }
+
+    $ecdsa = [System.Security.Cryptography.ECDsa]::Create([System.Security.Cryptography.ECCurve]::CreateFromValue($CCFChain.SigningCurve))
+    try {
+        $pkcs8 = $ecdsa.ExportPkcs8PrivateKey()
+        try { Write-CCFSigningKeyFile -Path $privateFull -Pkcs8 $pkcs8 -Signers $signers }
+        finally { [Array]::Clear($pkcs8, 0, $pkcs8.Length) }
+        Write-CCFPublicKeyFile -Path $publicFull -Spki $ecdsa.ExportSubjectPublicKeyInfo()
+        $fingerprint = Get-CCFPublicKeyFingerprint -Key $ecdsa
+    }
+    finally { $ecdsa.Dispose() }
+    return [pscustomobject]@{ Path = $privateFull; PublicKeyPath = $publicFull; Fingerprint = $fingerprint }
 }
 
 function New-CCFChainKey {
@@ -695,6 +1001,14 @@ function Save-CCFChainAnchor {
     .PARAMETER Category
         Only these categories. By default, every chained category (Initialize-CCFLogger -Chain).
 
+    .PARAMETER EventLogSource
+        Write the heads to the Windows Application log with this source name, now, without a registration in this
+        process (see Register-CCFChainAnchor). Use it after writing a batch of lines, from any process, to anchor
+        the log's head. Heads are written in the same format that Get-CCFChainAnchor reads.
+
+    .PARAMETER EventId
+        The event ID of those anchors. Defaults to 1100.
+
     .EXAMPLE
         Save-CCFChainAnchor -Category 'Monitor'
 
@@ -702,17 +1016,29 @@ function Save-CCFChainAnchor {
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
-    param([string[]]$Category)
+    param(
+        [string[]]$Category,
+        [ValidatePattern('^[A-Za-z0-9 ._-]{1,64}$')]
+        [string]$EventLogSource,
+        [ValidateRange(1, 65535)]
+        [int]$EventId = 1100
+    )
     $CCFChain = $script:CCFChain
     $CCFLog = $script:CCFLog
+    if ($EventLogSource -and ($IsLinux -or $IsMacOS) -and $CCFChain.AnchorStore -ne 'Memory') { throw 'Anchors in the event log need Windows.' }
     $categories = if ($Category) { @($Category) } else { @($CCFChain.Categories) }
     foreach ($name in $categories) {
-        if ($null -eq (Get-CCFChainAnchorTarget -Category $name)) { continue }
+        # With -EventLogSource the head is written now, so this process needs no registration for it.
+        if (-not $EventLogSource -and $null -eq (Get-CCFChainAnchorTarget -Category $name)) { continue }
         $file = if ($name -eq 'System') { $CCFLog.CurrentLogFile } else { Join-Path (Get-CCFPath -Target 'Logs') "CCF_${name}.log" }
         if (-not $file -or -not [System.IO.File]::Exists($file)) { continue }
         $hash = Get-CCFLastChainHash -Path $file
         if ($hash -eq $CCFChain.Genesis) { continue }
-        Invoke-CCFChainAnchor -Path $file -Category $name -Hash $hash -Force
+        if ($EventLogSource) {
+            $anchor = [pscustomobject]@{ Path = $file; Category = $name; Hash = $hash; ChainId = $CCFChain.Id; Time = [DateTime]::UtcNow }
+            if (-not (Write-CCFAnchorEvent -Source $EventLogSource -EventId $EventId -Message (ConvertTo-CCFAnchorMessage -Anchor $anchor))) { throw "The event log did not accept the anchor of $file." }
+        }
+        else { Invoke-CCFChainAnchor -Path $file -Category $name -Hash $hash -Force }
         [pscustomobject]@{ Category = $name; Path = $file; Hash = $hash }
     }
 }
@@ -1063,6 +1389,20 @@ function Invoke-CCFChainAnchor {
     }
 }
 
+# Marks a verification result invalid. Code is stable (see Docs/Verification-Codes.md) so a caller can write its own
+# message; Reason is the English text; Data holds the details the code describes; BrokenAt is where the break is.
+function Set-CCFChainFailure {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes the result object it is given only.')]
+    [CmdletBinding()]
+    param([System.Collections.IDictionary]$Result, [string]$Code, [string]$Reason, [hashtable]$Data = @{}, [string]$BrokenAt)
+
+    $Result.Valid = $false
+    $Result.ReasonCode = $Code
+    $Result.Reason = $Reason
+    $Result.ReasonData = [pscustomobject]$Data
+    if ($BrokenAt) { $Result.BrokenAt = $BrokenAt }
+}
+
 function Test-CCFLogChain {
     <#
     .SYNOPSIS
@@ -1070,7 +1410,9 @@ function Test-CCFLogChain {
 
     .DESCRIPTION
         Recomputes the hash of every chained line from the one before. Returns Path, Entries (chained lines),
-        Valid, BrokenAt (the first line number that does not match, or $null), Reason, LastHash and ChainId (the
+        Valid, BrokenAt (the first line number that does not match, or $null), Reason, ReasonCode and ReasonData
+        (a stable code for the reason and its details, to write your own message; see Docs/Verification-Codes.md),
+        LastHash and ChainId (the
         identifier of the last line), ArchivedUntil, MissingHashes, ExternalHashes, KeyedEntries (lines signed with a
         chain key) and ClockWarnings (lines whose time is earlier than the line before by more than
         -ClockToleranceSeconds: the clock was set back, which can hide when something happened; they do not make the
@@ -1110,6 +1452,17 @@ function Test-CCFLogChain {
         in this session is used. A log with signed lines cannot be checked without the key. With the key, the last
         line must be signed and no unsigned line may follow a signed one, so the log cannot be rewritten without it.
 
+    .PARAMETER PublicKeyPath
+        Public key files (New-CCFSigningKey) that check the signed lines. Only the public key is needed: anyone can
+        check, and no one can sign with it. Without it, the public part of this session's signing key is used. A
+        signed log cannot be checked without a public key, and a log whose last lines are not signed fails (as with a
+        chain key). The copy of the public key you check with must come from a place the writer cannot change:
+        administrators are the only ones who can change the file (see Docs/Security.md).
+
+    .PARAMETER PublicKeyFingerprint
+        The SHA-256 of the public key you trust (New-CCFSigningKey returns it). Only a key with this fingerprint checks
+        the log, so a replaced public key file is detected.
+
     .PARAMETER ClockToleranceSeconds
         How far back the time of a line may be from the line before without a clock warning. Defaults to 5: lines
         from several processes can reach the file a little out of order.
@@ -1142,10 +1495,18 @@ function Test-CCFLogChain {
         [string]$EventLogSource,
         [ValidateRange(1, 65535)][int]$EventId = 1100,
         [string]$ChainKeyPath,
+        [string[]]$PublicKeyPath,
+        [string]$PublicKeyFingerprint,
         [ValidateRange(0, 86400)][int]$ClockToleranceSeconds = 5
     )
     $CCFChain = $script:CCFChain
     $key = if ($ChainKeyPath) { Unprotect-CCFChainKey -Path $ChainKeyPath } else { $CCFChain.Key }
+    # Signed lines are checked with the public keys given, or with the public part of this session's signing key.
+    $publicKeys = @(if ($PublicKeyPath) { $PublicKeyPath | ForEach-Object { Read-CCFPublicKey -Path $_ } } elseif ($CCFChain.Signer) { $CCFChain.Signer })
+    if ($PublicKeyFingerprint) {
+        $publicKeys = @($publicKeys | Where-Object { (Get-CCFPublicKeyFingerprint -Key $_) -eq $PublicKeyFingerprint.ToLowerInvariant() })
+        if (-not $publicKeys.Count) { throw 'No public key has the expected fingerprint (see New-CCFSigningKey).' }
+    }
     if ($EventLogSource) {
         $filter = @{ EventLogSource = $EventLogSource; EventId = $EventId; Path = $Path }
         if ($ChainId) { $filter.ChainId = $ChainId }
@@ -1156,26 +1517,28 @@ function Test-CCFLogChain {
         for ($i = 100; $i -ge 1; $i--) { if ([System.IO.File]::Exists("$Path.$i")) { $files += "$Path.$i" } }
     }
     if ([System.IO.File]::Exists($Path)) { $files += $Path }
-    $result = [ordered]@{ Path = $Path; Entries = 0; Valid = $true; BrokenAt = $null; Reason = ''; LastHash = $null; ChainId = ''; ArchivedUntil = $null; MissingHashes = @(); ExternalHashes = 0; KeyedEntries = 0; ClockWarnings = @() }
+    $result = [ordered]@{ Path = $Path; Entries = 0; Valid = $true; BrokenAt = $null; Reason = ''; ReasonCode = ''; ReasonData = $null; LastHash = $null; ChainId = ''; ArchivedUntil = $null; MissingHashes = @(); ExternalHashes = 0; KeyedEntries = 0; ClockWarnings = @(); ClockWarningData = @() }
     # Copies deleted by rotation: the oldest copy left may start from the last hash of one of them.
     $starts = @{}
-    Read-CCFArchivedUntil -Files $files -Signed:([bool]$ChainKeyPath) -Starts $starts -Result $result
+    Read-CCFArchivedUntil -Files $files -Signed:([bool]($ChainKeyPath -or $publicKeys.Count)) -Starts $starts -Result $result
     $clock = [System.Collections.Generic.List[string]]::new()
+    $clockData = [System.Collections.Generic.List[object]]::new()
     $seen = @{}
-    $chain = Test-CCFChainSequence -Files $files -Key $key -ChainId $ChainId -ClockToleranceSeconds $ClockToleranceSeconds -IncludeRotated:$IncludeRotated -Starts $starts -Seen $seen -Clock $clock -Result $result
+    $chain = Test-CCFChainSequence -Files $files -Key $key -PublicKeys $publicKeys -ChainId $ChainId -ClockToleranceSeconds $ClockToleranceSeconds -IncludeRotated:$IncludeRotated -Starts $starts -Seen $seen -Clock $clock -ClockData $clockData -Result $result
     if (-not $chain.Completed) { return [pscustomobject]$result }
     $missing = @(Get-CCFMissingHash -ExpectedLastHash $ExpectedLastHash -Seen $seen -Starts $starts -ArchivedUntil $result.ArchivedUntil)
     $result.MissingHashes = $missing
     $result.ExternalHashes = @($ExpectedLastHash | Where-Object { $_ }).Count
     $result.ClockWarnings = $clock.ToArray()
-    if ($ChainKeyPath -and $result.Entries -gt 0 -and -not $chain.LastKeyed) {
-        $result.Valid = $false; $result.Reason = 'The last lines are not signed with the chain key: the log was rewritten without it.'
+    $result.ClockWarningData = $clockData.ToArray()
+    if (($ChainKeyPath -or $publicKeys.Count) -and $result.Entries -gt 0 -and -not $chain.LastKeyed) {
+        Set-CCFChainFailure -Result $result -Code 'LastLinesNotSigned' -Reason 'The last lines are not signed with the chain key: the log was rewritten without it.'
     }
     if ($ChainId -and $result.Entries -gt 0 -and -not $result.ChainId) {
-        $result.Valid = $false; $result.Reason = 'No line carries the expected identifier.'
+        Set-CCFChainFailure -Result $result -Code 'ChainIdMissing' -Reason 'No line carries the expected identifier.' -Data @{ ExpectedChainId = $ChainId }
     }
     if ($missing.Count) {
-        $result.Valid = $false; $result.Reason = 'The saved last hash is no longer in the log: lines were deleted or the log was rewritten.'
+        Set-CCFChainFailure -Result $result -Code 'MissingAnchoredHash' -Reason 'The saved last hash is no longer in the log: lines were deleted or the log was rewritten.' -Data @{ MissingHashes = $missing }
     }
     return [pscustomobject]$result
 }
@@ -1206,22 +1569,30 @@ function Read-CCFArchivedUntil {
 # Checks every chained line in order: its hash against the one before, the identifier, the signature and the clock.
 # Stops at the first line that breaks the chain (Result says where and why) and then returns Completed = $false.
 function Test-CCFChainSequence {
+    <#
+    .SYNOPSIS
+        Checks every chained line in order, each with the key that applies to it: the chain key for HMAC lines, the
+        public keys for signed lines.
+    #>
     [CmdletBinding()]
     param(
         [string[]]$Files,
         [object]$Key,
+        [object[]]$PublicKeys,
         [string]$ChainId,
         [int]$ClockToleranceSeconds,
         [switch]$IncludeRotated,
         [hashtable]$Starts,
         [hashtable]$Seen,
         [System.Collections.Generic.List[string]]$Clock,
+        [System.Collections.Generic.List[object]]$ClockData,
         [System.Collections.IDictionary]$Result
     )
 
     $CCFChain = $script:CCFChain
     $lastTime = $null
     $lastKeyed = $false
+    $keyKind = $null
     $previous = if ($IncludeRotated) { $CCFChain.Genesis } else { $null }
     foreach ($file in $Files) {
         $number = 0
@@ -1229,42 +1600,63 @@ function Test-CCFChainSequence {
             $number++
             if ($line -eq '') { continue }
             $part = Split-CCFChainLine -Line $line
+            $where = "${file}:$number"
+            $place = @{ File = $file; Line = $number }
             if (-not $part.Hash) {
                 if ($null -ne $Result.LastHash) {
-                    $Result.Valid = $false; $Result.BrokenAt = "${file}:$number"; $Result.Reason = 'A line without a chain hash follows chained lines: it was added or changed.'
+                    Set-CCFChainFailure -Result $Result -Code 'LineWithoutHash' -Reason 'A line without a chain hash follows chained lines: it was added or changed.' -BrokenAt $where -Data $place
                     return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
                 }
                 continue
             }
-            if ($part.Keyed -and -not $Key) {
-                $Result.Valid = $false; $Result.BrokenAt = "${file}:$number"; $Result.Reason = 'The log is signed with a chain key: pass -ChainKeyPath (only the account that created the key can read it).'
+            if ($part.Kind -eq 'mac' -and -not $Key) {
+                Set-CCFChainFailure -Result $Result -Code 'ChainKeyRequired' -Reason 'The log is signed with a chain key: pass -ChainKeyPath (only the account that created the key can read it).' -BrokenAt $where -Data $place
+                return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
+            }
+            if ($part.Kind -eq 'sig' -and -not $PublicKeys) {
+                Set-CCFChainFailure -Result $Result -Code 'PublicKeyRequired' -Reason 'The log is signed with a signing key: pass -PublicKeyPath (the public key is enough to check it).' -BrokenAt $where -Data $place
+                return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
+            }
+            if ($part.Keyed -and $null -ne $keyKind -and $part.Kind -ne $keyKind) {
+                Set-CCFChainFailure -Result $Result -Code 'MixedSigningKinds' -Reason 'The log mixes lines signed with a chain key and lines signed with a signing key: two different setups wrote it.' -BrokenAt $where -Data $place
                 return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
             }
             if (-not $part.Keyed -and $Result.KeyedEntries -gt 0) {
-                $Result.Valid = $false; $Result.BrokenAt = "${file}:$number"; $Result.Reason = 'An unsigned line follows signed lines: it was written by someone without the chain key.'
+                Set-CCFChainFailure -Result $Result -Code 'UnsignedLineAfterSigned' -Reason 'An unsigned line follows signed lines: it was written by someone without the chain key.' -BrokenAt $where -Data $place
                 return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
             }
-            $lineKey = if ($part.Keyed) { $Key } else { $null }
+            $lineKey = if ($part.Kind -eq 'mac') { $Key } else { $null }
             $first = $IncludeRotated -and $Result.Entries -eq 0 -and $null -eq $Result.LastHash
             $fromArchive = $first -and @($Starts.Keys | Where-Object { (Get-CCFChainHash -Previous $_ -Line $part.Text -Key $lineKey) -eq $part.Hash }).Count
-            if (-not $fromArchive -and $null -ne $previous -and (Get-CCFChainHash -Previous $previous -Line $part.Text -Key $lineKey) -ne $part.Hash) {
-                $Result.Valid = $false; $Result.BrokenAt = "${file}:$number"; $Result.Reason = 'The hash does not match the line and the one before it: this line, or one before it, was changed, inserted or deleted.'
+            $computed = if ($null -ne $previous) { Get-CCFChainHash -Previous $previous -Line $part.Text -Key $lineKey } else { $null }
+            if (-not $fromArchive -and $null -ne $previous -and $computed -ne $part.Hash) {
+                Set-CCFChainFailure -Result $Result -Code 'HashMismatch' -Reason 'The hash does not match the line and the one before it: this line, or one before it, was changed, inserted or deleted.' -BrokenAt $where -Data @{ File = $file; Line = $number; StoredHash = $part.Hash; ComputedHash = $computed }
+                return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
+            }
+            # A signed line whose hash was recomputed by someone without the signing key: the signature does not match.
+            if ($part.Kind -eq 'sig' -and -not (Test-CCFLineSignature -Hash $part.Hash -Text $part.Text -Signature $part.Signature -PublicKeys $PublicKeys)) {
+                Set-CCFChainFailure -Result $Result -Code 'SignatureInvalid' -Reason 'The signature of the line does not match the public key: it was not written with the signing key, or it was changed.' -BrokenAt $where -Data @{ File = $file; Line = $number; Hash = $part.Hash }
                 return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
             }
             $lineId = Get-CCFChainLineId -Text $part.Text
             if ($ChainId -and $lineId -ne $ChainId -and ($lineId -or $Result.ChainId)) {
-                $Result.Valid = $false; $Result.BrokenAt = "${file}:$number"; $Result.Reason = 'The line does not carry the expected identifier: it was written by another program or another copy.'
+                Set-CCFChainFailure -Result $Result -Code 'ChainIdMismatch' -Reason 'The line does not carry the expected identifier: it was written by another program or another copy.' -BrokenAt $where -Data @{ File = $file; Line = $number; ExpectedChainId = $ChainId; FoundChainId = $lineId }
                 return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
             }
             $Result.ChainId = $lineId
             $time = Get-CCFLineTime -Line $part.Text
             if ($null -ne $time) {
                 if ($null -ne $lastTime -and ($lastTime - $time).TotalSeconds -gt $ClockToleranceSeconds) {
-                    $Clock.Add("${file}:${number}: $([int]($lastTime - $time).TotalSeconds) seconds earlier than the line before")
+                    $seconds = [int]($lastTime - $time).TotalSeconds
+                    $Clock.Add("${file}:${number}: $seconds seconds earlier than the line before")
+                    $ClockData.Add([pscustomobject]@{ Code = 'ClockBackwards'; File = $file; Line = $number; Seconds = $seconds })
                 }
                 if ($null -eq $lastTime -or $time -gt $lastTime) { $lastTime = $time }
             }
-            if ($part.Keyed) { $Result.KeyedEntries++ }
+            if ($part.Keyed) {
+                $Result.KeyedEntries++
+                if ($null -eq $keyKind) { $keyKind = $part.Kind }
+            }
             $lastKeyed = $part.Keyed
             $previous = $part.Hash
             $Seen[$part.Hash] = $true
@@ -1785,9 +2177,9 @@ function Test-CCFHealth {
             if ($CCFChain.KeyPath) { $check.ChainKeyPath = $CCFChain.KeyPath }
             $registration = Get-CCFChainAnchorTarget -Category $category
             if ($null -ne $registration -and $null -ne $registration.EventLog) { $check.EventLogSource = $registration.EventLog.Source; $check.EventId = $registration.EventLog.EventId }
-            try { $result = Test-CCFLogChain @check; $pass = $result.Valid; $reason = $result.Reason }
-            catch { $pass = $false; $reason = $_.Exception.Message }
-            $report.Checks += @{ Target = "Chain:$category"; Pass = $pass; Reason = $reason }
+            try { $result = Test-CCFLogChain @check; $pass = $result.Valid; $reason = $result.Reason; $code = $result.ReasonCode }
+            catch { $pass = $false; $reason = $_.Exception.Message; $code = 'CheckFailed' }
+            $report.Checks += @{ Target = "Chain:$category"; Pass = $pass; Reason = $reason; ReasonCode = $code }
             if (-not $pass) { $report.Status = 'DEGRADED' }
         }
     }
@@ -1884,10 +2276,27 @@ function Initialize-CCFLogger {
         Sign the chained categories with the key in this file (New-CCFChainKey), so only who can read the key can
         write valid lines. Windows only.
 
+    .PARAMETER SigningKeyPath
+        Sign the chained categories with the private key in this file (New-CCFSigningKey): each chained line then carries
+        an ECDSA signature of its chain hash, so whoever cannot read the private key cannot write or change a line without
+        Test-CCFLogChain -PublicKeyPath noticing. Checking needs only the public key. Windows only. Not with -ChainKeyPath.
+
     .PARAMETER WriterInfo
         Add to every line who wrote it: the account, whether the process was elevated and its process ID, as
         " #by=<account>;<elevated|standard>;pid=<id>" (a "Writer" property in JSON). In chained logs it is part of what
         is hashed, so it cannot be changed afterwards.
+
+    .PARAMETER AnchorEventLogSource
+        Anchor the heads of every chained category to the Windows Application log with this source name, as
+        Register-CCFChainAnchor -EventLogSource does. Put it on the line that starts the logger in every process that
+        writes those logs (a scheduled task, a console and a tray icon each start their own): the registration lives in
+        the process, so the other processes need this line too. Windows only, or the memory store.
+
+    .PARAMETER AnchorEventId
+        The event ID of those anchors. Defaults to 1100.
+
+    .PARAMETER AnchorMinimumSeconds
+        Anchor at most once in this many seconds for each log (see Register-CCFChainAnchor). Defaults to 0: every line.
 
     .PARAMETER NoConsole
         Do not write the entries to the console (providers still receive them). For scheduled tasks and services,
@@ -1950,6 +2359,17 @@ function Initialize-CCFLogger {
 
         [string]$ChainKeyPath,
 
+        [string]$SigningKeyPath,
+
+        [ValidatePattern('^[A-Za-z0-9 ._-]{1,64}$')]
+        [string]$AnchorEventLogSource,
+
+        [ValidateRange(1, 65535)]
+        [int]$AnchorEventId = 1100,
+
+        [ValidateRange(0, 86400)]
+        [int]$AnchorMinimumSeconds = 0,
+
         [switch]$WriterInfo,
 
         [switch]$NoConsole,
@@ -1961,8 +2381,13 @@ function Initialize-CCFLogger {
     $CCFChain = $script:CCFChain
     $CCFLog = $script:CCFLog
     $CCFPaths = $script:CCFPaths
+    if ($ChainKeyPath -and $SigningKeyPath) { throw 'Use either -ChainKeyPath (HMAC) or -SigningKeyPath (signatures), not both.' }
     $key = if ($ChainKeyPath) { Unprotect-CCFChainKey -Path $ChainKeyPath } else { $null }
+    $signer = if ($SigningKeyPath) { Read-CCFSigningKey -Path $SigningKeyPath } else { $null }
     $CCFChain.Key = $key
+    $previousSigner = $CCFChain.Signer
+    $CCFChain.Signer = $signer
+    if ($null -ne $previousSigner) { $previousSigner.Dispose() }
     $CCFChain.KeyPath = if ($ChainKeyPath) { $PSCmdlet.GetUnresolvedProviderPathFromPSPath($ChainKeyPath) } else { $null }
     $CCFLog.NoConsole = [bool]$NoConsole
     $CCFLog.WriterInfo = if ($WriterInfo) { Get-CCFWriterInfo } else { $null }
@@ -1994,6 +2419,9 @@ function Initialize-CCFLogger {
 
     # The size is also checked before every write, so long sessions rotate too.
     Invoke-CCFLogRotation -Path $CCFLog.CurrentLogFile -MaxMB $MaxMB -MaxRolling $MaxRolling
+
+    # The anchors of the chained categories, set here so that every process that starts the logger anchors its heads.
+    if ($AnchorEventLogSource) { Register-CCFChainAnchor -EventLogSource $AnchorEventLogSource -EventId $AnchorEventId -MinimumSeconds $AnchorMinimumSeconds }
 
     if ($Background) { Initialize-CCFLogWriter }
 }
@@ -2232,7 +2660,8 @@ function Write-CCFLogInfo {
         Logs a message at INFO level.
 
     .DESCRIPTION
-        Shortcut for Write-CCFLog -Level INFO.
+        Shortcut for Write-CCFLog -Level INFO. It does the same as Write-CCFLog -Level INFO and is kept for existing scripts:
+        in new code, use Write-CCFLog -Level, which also takes a level from a variable.
         Message and Data can be passed by position.
 
     .PARAMETER Message
@@ -2260,7 +2689,8 @@ function Write-CCFLogSuccess {
         Logs a message at SUCCESS level.
 
     .DESCRIPTION
-        Shortcut for Write-CCFLog -Level SUCCESS, shown in green on the console. Message and Data can be passed by position.
+        Shortcut for Write-CCFLog -Level SUCCESS, shown in green on the console. It does the same and is kept for existing
+        scripts; in new code, use Write-CCFLog -Level. Message and Data can be passed by position.
 
     .PARAMETER Message
         The message to log.
@@ -2287,7 +2717,8 @@ function Write-CCFLogWarn {
         Logs a message at WARN level.
 
     .DESCRIPTION
-        Shortcut for Write-CCFLog -Level WARN, shown in yellow on the console. Message and Data can be passed by position.
+        Shortcut for Write-CCFLog -Level WARN, shown in yellow on the console. It does the same and is kept for existing
+        scripts; in new code, use Write-CCFLog -Level. Message and Data can be passed by position.
 
     .PARAMETER Message
         The message to log.
@@ -2315,7 +2746,8 @@ function Write-CCFLogError {
 
     .DESCRIPTION
         Shortcut for Write-CCFLog -Level ERROR, shown in red on the console. It only logs: it
-        does not write to the error stream or stop the script. Message and Data can be passed by position.
+        does not write to the error stream or stop the script. It does the same as Write-CCFLog -Level ERROR and is kept
+        for existing scripts; in new code, use Write-CCFLog -Level. Message and Data can be passed by position.
 
     .PARAMETER Message
         The message to log.
@@ -2343,7 +2775,8 @@ function Write-CCFLogCritical {
 
     .DESCRIPTION
         Shortcut for Write-CCFLog -Level CRITICAL, shown in magenta on the console, for
-        failures that need immediate attention. Message and Data can be passed by position.
+        failures that need immediate attention. It does the same and is kept for existing scripts; in new code, use
+        Write-CCFLog -Level. Message and Data can be passed by position.
 
     .PARAMETER Message
         The message to log.
@@ -2371,7 +2804,8 @@ function Write-CCFLogDebug {
 
     .DESCRIPTION
         Shortcut for Write-CCFLog -Level DEBUG. Debug messages are only logged after
-        Set-CCFLogLevel -Level DEBUG.
+        Set-CCFLogLevel -Level DEBUG. It does the same as Write-CCFLog -Level DEBUG and is kept for existing scripts;
+        in new code, use Write-CCFLog -Level.
         Message and Data can be passed by position.
 
     .PARAMETER Message
@@ -2669,6 +3103,9 @@ function Export-CCFEvidence {
     .PARAMETER ChainKeyPath
         The key file the logs were signed with (New-CCFChainKey).
 
+    .PARAMETER PublicKeyPath
+        Public key files that check logs signed with a signing key (New-CCFSigningKey), see Test-CCFLogChain.
+
     .PARAMETER Folder
         Folders to include as they are, for example report folders, with their hash (Get-CCFFolderHash).
 
@@ -2694,6 +3131,7 @@ function Export-CCFEvidence {
         [ValidatePattern('^[A-Za-z0-9._-]{1,64}$')]
         [string]$ChainId,
         [string]$ChainKeyPath,
+        [string[]]$PublicKeyPath,
         [string[]]$Folder = @(),
         [string]$FolderLog,
         [switch]$Force
@@ -2712,7 +3150,7 @@ function Export-CCFEvidence {
         foreach ($item in @($Path | Where-Object { $_ })) {
             $index++
             $log = [System.IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($item))
-            $evidence = Export-CCFEvidenceLog -Log $log -LogFolder (Join-Path $staging ('{0:d2}' -f $index)) -Index $index -ChainId $ChainId -ChainKeyPath $ChainKeyPath -EventLogSource $EventLogSource -EventId $EventId
+            $evidence = Export-CCFEvidenceLog -Log $log -LogFolder (Join-Path $staging ('{0:d2}' -f $index)) -Index $index -ChainId $ChainId -ChainKeyPath $ChainKeyPath -PublicKeyPath $PublicKeyPath -EventLogSource $EventLogSource -EventId $EventId
             $logs += $evidence.Entry
             $allAnchors += @($evidence.Anchors)
         }
@@ -2762,7 +3200,7 @@ function Write-CCFEvidenceLogFile {
 function Export-CCFEvidenceLog {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
-    param([string]$Log, [string]$LogFolder, [int]$Index, [string]$ChainId, [string]$ChainKeyPath, [string]$EventLogSource, [int]$EventId)
+    param([string]$Log, [string]$LogFolder, [int]$Index, [string]$ChainId, [string]$ChainKeyPath, [string[]]$PublicKeyPath, [string]$EventLogSource, [int]$EventId)
 
     $null = [System.IO.Directory]::CreateDirectory($LogFolder)
     $copy = Join-Path $LogFolder ([System.IO.Path]::GetFileName($Log))
@@ -2770,6 +3208,7 @@ function Export-CCFEvidenceLog {
     $check = @{ Path = $copy; IncludeRotated = $true }
     if ($ChainId) { $check.ChainId = $ChainId }
     if ($ChainKeyPath) { $check.ChainKeyPath = $ChainKeyPath }
+    if ($PublicKeyPath) { $check.PublicKeyPath = $PublicKeyPath }
     $anchors = @()
     $allAnchors = @()
     if ($EventLogSource) {
@@ -2787,7 +3226,7 @@ function Export-CCFEvidenceLog {
         Path = $Log; Files = $files; Anchors = $anchors.Count
         Check = [ordered]@{
             Valid = $result.Valid; Entries = $result.Entries; KeyedEntries = $result.KeyedEntries; BrokenAt = if ($result.BrokenAt) { $result.BrokenAt.Replace($LogFolder, [System.IO.Path]::GetDirectoryName($Log)) } else { $null }
-            Reason = $result.Reason; LastHash = $result.LastHash; ChainId = $result.ChainId; ExternalHashes = $result.ExternalHashes
+            Reason = $result.Reason; ReasonCode = $result.ReasonCode; LastHash = $result.LastHash; ChainId = $result.ChainId; ExternalHashes = $result.ExternalHashes
             MissingHashes = $result.MissingHashes; ClockWarnings = @($result.ClockWarnings | ForEach-Object { $_.Replace($LogFolder, [System.IO.Path]::GetDirectoryName($Log)) })
             ArchivedUntil = if ($result.ArchivedUntil) { $result.ArchivedUntil.ToString('o') } else { $null }
         }
@@ -2884,10 +3323,45 @@ function Get-CCFFolderEntry {
             $part = Split-CCFChainLine -Line $line
             if (-not $part.Hash) { continue }
             $text = $part.Text -replace ' #id=[A-Za-z0-9._-]{1,64}$', '' -replace ' #by=\S+$', ''
+            # Folders recorded by version 3.2 and later carry the folder's creation time (' #created=<time>'); older ones do not.
+            $created = $null
+            $tag = [regex]::Match($text, ' #created=([0-9T:.Z-]+)$')
+            if ($tag.Success) {
+                $created = [datetime]::Parse($tag.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)
+                $text = $text.Substring(0, $tag.Index)
+            }
             $m = $CCFChain.FolderLineRegex.Match($text)
             if (-not $m.Success) { continue }
-            [pscustomobject]@{ Time = Get-CCFLineTime -Line $text; Hash = $m.Groups['h'].Value; Files = [int]$m.Groups['n'].Value; Path = $m.Groups['p'].Value }
+            [pscustomobject]@{ Time = Get-CCFLineTime -Line $text; Hash = $m.Groups['h'].Value; Files = [int]$m.Groups['n'].Value; Path = $m.Groups['p'].Value; Created = $created }
         }
+    }
+}
+
+# The last recorded entry of each folder, with Basis: the time that -KeepDays counts from. LastRecord is the time of
+# the last record (the default of earlier versions), FirstRecord the time the folder was first recorded, and Created
+# the folder's creation time as recorded (folders recorded before that was kept fall back to FirstRecord).
+function Get-CCFFolderBasis {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([object[]]$Entries, [string]$KeepFrom)
+
+    $first = @{}
+    $last = [ordered]@{}
+    foreach ($entry in $Entries) {
+        if (-not $first.ContainsKey($entry.Path)) { $first[$entry.Path] = $entry }
+        $last[$entry.Path] = $entry
+    }
+    foreach ($path in $last.Keys) {
+        $entry = $last[$path]
+        $basis = switch ($KeepFrom) {
+            'FirstRecord' { $first[$path].Time }
+            'Created' {
+                $withCreated = @($Entries | Where-Object { $_.Path -eq $path -and $null -ne $_.Created } | Select-Object -First 1)
+                if ($withCreated.Count) { $withCreated[0].Created } else { $first[$path].Time }
+            }
+            default { $entry.Time }
+        }
+        [pscustomobject]@{ Path = $entry.Path; Hash = $entry.Hash; Time = $entry.Time; Basis = $basis }
     }
 }
 
@@ -2901,13 +3375,22 @@ function Add-CCFFolderHash {
         chained like the chained categories: with the identifier, the key and, when Initialize-CCFLogger -WriterInfo
         was used, who wrote it. The new head goes to the Register-CCFChainAnchor registration of the Folders
         category. Test-CCFFolderChain checks the log and that the folders still have the hash recorded last.
-        Returns Folder, Hash, Files, Log and Head.
+        Returns Folder, Hash, Files, Log, Head and Anchored. Head is the new chain hash of the log, always. Anchored is $null
+        unless -AnchorEventLogSource is given: then it says whether the event log accepted the head. The head is anchored
+        by this call alone, so no Register-CCFChainAnchor is needed in the process that records the folder.
 
     .PARAMETER Folder
         The folder, for example a report folder that will not change any more.
 
     .PARAMETER LogPath
         The folder chain log. Defaults to CCF_Folders.log in the Logs folder.
+
+    .PARAMETER AnchorEventLogSource
+        Also write the new head to the Windows Application log with this source name (see Save-CCFChainAnchor). Windows only,
+        or the memory store (Set-CCFAnchorStore).
+
+    .PARAMETER AnchorEventId
+        The event ID of that anchor. Defaults to 1100.
 
     .EXAMPLE
         Add-CCFFolderHash -Folder .\reports\20261126-101500
@@ -2918,17 +3401,32 @@ function Add-CCFFolderHash {
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)][string]$Folder,
-        [string]$LogPath
+        [string]$LogPath,
+        [ValidatePattern('^[A-Za-z0-9 ._-]{1,64}$')]
+        [string]$AnchorEventLogSource,
+        [ValidateRange(1, 65535)]
+        [int]$AnchorEventId = 1100
     )
     $CCFChain = $script:CCFChain
     $CCFLog = $script:CCFLog
+    if ($AnchorEventLogSource -and ($IsLinux -or $IsMacOS) -and $CCFChain.AnchorStore -ne 'Memory') { throw 'Anchors in the event log need Windows.' }
     $log = Get-CCFFolderLogPath -LogPath $LogPath
     $folderHash = Get-CCFFolderHash -Path $Folder
     $line = '[{0}] [INFO] [Folders] [FOLDER] {1} files={2} {3}' -f [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'), $folderHash.Hash, $folderHash.Files, (ConvertTo-CCFLogText -Text $folderHash.Path)
+    # The folder's creation time, kept in the line: Test-CCFFolderChain -KeepFrom Created counts from it. Moving the
+    # folder can change its creation time on disk, so the time recorded when the folder was first seen is the one kept.
+    $created = [System.IO.Directory]::GetCreationTimeUtc($folderHash.Path).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+    $line += " #created=$created"
     if ($null -ne $CCFLog.WriterInfo) { $line += " #by=$($CCFLog.WriterInfo.Tag)" }
     $head = Add-CCFLogText -Path $log -Text ($line + [Environment]::NewLine) -MaxMB $CCFLog.MaxLogSizeMB -MaxRolling $CCFLog.MaxLogRolling -Chain -ChainId $CCFChain.Id
     Invoke-CCFChainAnchor -Path $log -Category 'Folders' -Hash $head
-    return [pscustomobject]@{ Folder = $folderHash.Path; Hash = $folderHash.Hash; Files = $folderHash.Files; Log = $log; Head = $head }
+    # Anchored is $null when no event log source was given; otherwise whether the event log accepted the head.
+    $anchored = $null
+    if ($AnchorEventLogSource) {
+        $anchor = [pscustomobject]@{ Path = $log; Category = 'Folders'; Hash = $head; ChainId = $CCFChain.Id; Time = [DateTime]::UtcNow }
+        $anchored = [bool](Write-CCFAnchorEvent -Source $AnchorEventLogSource -EventId $AnchorEventId -Message (ConvertTo-CCFAnchorMessage -Anchor $anchor))
+    }
+    return [pscustomobject]@{ Folder = $folderHash.Path; Hash = $folderHash.Hash; Files = $folderHash.Files; Log = $log; Head = $head; Anchored = $anchored }
 }
 
 function Test-CCFFolderChain {
@@ -2940,7 +3438,8 @@ function Test-CCFFolderChain {
         Runs Test-CCFLogChain on the log (with -IncludeRotated, -ExpectedLastHash, -EventLogSource, -ChainKeyPath and
         -ChainId as given), then compares each folder with the last hash recorded for it. Returns Valid, Reason,
         Entries, Folders, Changed (folders whose content changed), Missing (folders that no longer exist),
-        DeletedEarly (missing folders recorded less than -KeepDays ago) and Chain (the Test-CCFLogChain result).
+        DeletedEarly (missing folders whose -KeepFrom time is less than -KeepDays ago), ReasonCode and ReasonData (see
+        Docs/Verification-Codes.md), and Chain (the Test-CCFLogChain result).
         Folders deleted on purpose, for example by age, are listed in Missing but do not make the result invalid,
         unless they were recorded less than -KeepDays ago.
 
@@ -2952,6 +3451,13 @@ function Test-CCFFolderChain {
 
     .PARAMETER KeepDays
         Folders are kept at least this many days: a missing folder recorded more recently makes the result invalid.
+
+    .PARAMETER KeepFrom
+        What KeepDays counts from. LastRecord (the default, as in earlier versions): the last time the folder was recorded,
+        so a folder recorded again after a year and then deleted at 180 days is reported as deleted early. Created: the
+        folder's creation time, as recorded with the folder (folders recorded before version 3.2 fall back to FirstRecord).
+        FirstRecord: the first time the folder was recorded. Created is the one that matches a rule like "delete reports
+        180 days after they were made". Missing folders are still listed in Missing whichever is used.
 
     .PARAMETER IncludeRotated
         Also check the rotated copies of the log.
@@ -2971,6 +3477,9 @@ function Test-CCFFolderChain {
     .PARAMETER ChainId
         The identifier the log must carry (see Test-CCFLogChain).
 
+    .PARAMETER PublicKeyPath
+        Public key files that check the signed lines (see Test-CCFLogChain).
+
     .EXAMPLE
         Test-CCFFolderChain -IncludeRotated -KeepDays 180 -EventLogSource 'MyApp'
 
@@ -2982,32 +3491,42 @@ function Test-CCFFolderChain {
         [string]$LogPath,
         [string]$Root,
         [ValidateRange(1, 36500)][int]$KeepDays,
+        [ValidateSet('LastRecord', 'FirstRecord', 'Created')][string]$KeepFrom = 'LastRecord',
         [switch]$IncludeRotated,
         [object[]]$ExpectedLastHash,
         [ValidatePattern('^[A-Za-z0-9 ._-]{1,64}$')][string]$EventLogSource,
         [ValidateRange(1, 65535)][int]$EventId = 1100,
         [string]$ChainKeyPath,
-        [ValidatePattern('^[A-Za-z0-9._-]{1,64}$')][string]$ChainId
+        [ValidatePattern('^[A-Za-z0-9._-]{1,64}$')][string]$ChainId,
+        [string[]]$PublicKeyPath
     )
 
     $log = Get-CCFFolderLogPath -LogPath $LogPath
     $check = @{ Path = $log; IncludeRotated = $IncludeRotated }
-    foreach ($name in 'ExpectedLastHash', 'EventLogSource', 'EventId', 'ChainKeyPath', 'ChainId') { if ($PSBoundParameters.ContainsKey($name)) { $check[$name] = $PSBoundParameters[$name] } }
+    foreach ($name in 'ExpectedLastHash', 'EventLogSource', 'EventId', 'ChainKeyPath', 'ChainId', 'PublicKeyPath') { if ($PSBoundParameters.ContainsKey($name)) { $check[$name] = $PSBoundParameters[$name] } }
     $chain = Test-CCFLogChain @check
     $entries = @(Get-CCFFolderEntry -LogPath $log -IncludeRotated:$IncludeRotated)
     $last = [ordered]@{}
     foreach ($entry in $entries) { $last[$entry.Path] = $entry }
     $since = if ($KeepDays) { [DateTime]::UtcNow.AddDays(-$KeepDays) } else { $null }
-    $state = Compare-CCFFolderState -Entries @($last.Values) -Root $Root -Since $since
+    $state = Compare-CCFFolderState -Entries @(Get-CCFFolderBasis -Entries $entries -KeepFrom $KeepFrom) -Root $Root -Since $since
     $changed = $state.Changed
     $missing = $state.Missing
     $early = $state.DeletedEarly
     $reason = $chain.Reason
-    if (-not $reason -and $changed.Count) { $reason = "The content of $($changed.Count) folder(s) changed after it was recorded." }
-    if (-not $reason -and $early.Count) { $reason = "$($early.Count) folder(s) were deleted before $KeepDays days." }
+    $code = $chain.ReasonCode
+    $data = $chain.ReasonData
+    if (-not $reason -and $changed.Count) {
+        $reason = "The content of $($changed.Count) folder(s) changed after it was recorded."
+        $code = 'FolderChanged'; $data = [pscustomobject]@{ Paths = @($changed.Path) }
+    }
+    if (-not $reason -and $early.Count) {
+        $reason = "$($early.Count) folder(s) were deleted before $KeepDays days."
+        $code = 'FolderDeletedEarly'; $data = [pscustomobject]@{ Paths = @($early.Path); KeepDays = $KeepDays; KeepFrom = $KeepFrom }
+    }
     return [pscustomobject]@{
-        Valid = $chain.Valid -and $changed.Count -eq 0 -and $early.Count -eq 0; Reason = $reason; Entries = $entries.Count; Folders = $last.Count
-        Changed = $changed; Missing = $missing; DeletedEarly = $early; Chain = $chain
+        Valid = $chain.Valid -and $changed.Count -eq 0 -and $early.Count -eq 0; Reason = $reason; ReasonCode = $code; ReasonData = $data
+        Entries = $entries.Count; Folders = $last.Count; Changed = $changed; Missing = $missing; DeletedEarly = $early; Chain = $chain
     }
 }
 
@@ -3026,8 +3545,8 @@ function Compare-CCFFolderState {
             if ($now.Hash -ne $entry.Hash) { $changed += [pscustomobject]@{ Path = $target; Recorded = $entry.Hash; Now = $now.Hash; Time = $entry.Time } }
         }
         else {
-            $missing += [pscustomobject]@{ Path = $target; Recorded = $entry.Hash; Time = $entry.Time }
-            if ($null -ne $Since -and $null -ne $entry.Time -and $entry.Time -gt $Since) { $early += $missing[-1] }
+            $missing += [pscustomobject]@{ Path = $target; Recorded = $entry.Hash; Time = $entry.Time; Basis = $entry.Basis }
+            if ($null -ne $Since -and $null -ne $entry.Basis -and $entry.Basis -gt $Since) { $early += $missing[-1] }
         }
     }
     return [pscustomobject]@{ Changed = $changed; Missing = $missing; DeletedEarly = $early }

@@ -17,6 +17,7 @@ Generated from the comment-based help by `Docs/New-ApiReference.ps1`. In PowerSh
 | [`Initialize-CCFEnvironment`](#initialize-ccfenvironment) | Finds the module folders and the per-user folder for logs and settings. |
 | [`Initialize-CCFLogger`](#initialize-ccflogger) | Sets the log file for the session and rotates it when it is too large. |
 | [`New-CCFChainKey`](#new-ccfchainkey) | Creates the key that signs chained logs, readable only by the account that creates it, or by the accounts given. |
+| [`New-CCFSigningKey`](#new-ccfsigningkey) | Creates the key that signs chained logs: a private key only the signing accounts can read, and a public key anyone can read. |
 | [`Protect-CCFLogFile`](#protect-ccflogfile) | Writes a redacted copy of a log or transcript file. |
 | [`Protect-CCFSensitiveData`](#protect-ccfsensitivedata) | Returns a copy of the data with passwords, tokens, keys and other secrets replaced by [REDACTED]. |
 | [`Read-CCFLogTail`](#read-ccflogtail) | Reads the lines added since the last call to log files that another program writes and rotates. |
@@ -58,19 +59,23 @@ Generated from the comment-based help by `Docs/New-ApiReference.ps1`. In PowerSh
 Records the hash of a folder (Get-CCFFolderHash) as a chained line of a folder chain log.
 
 ```powershell
-Add-CCFFolderHash [-Folder] <string> [[-LogPath] <string>] [<CommonParameters>]
+Add-CCFFolderHash [-Folder] <string> [[-LogPath] <string>] [[-AnchorEventLogSource] <string>] [[-AnchorEventId] <int>] [<CommonParameters>]
 ```
 
 Appends "[FOLDER] <hash> files=<n> <path>" to the log (CCF_Folders.log in the Logs folder by default),
 chained like the chained categories: with the identifier, the key and, when Initialize-CCFLogger -WriterInfo
 was used, who wrote it. The new head goes to the Register-CCFChainAnchor registration of the Folders
 category. Test-CCFFolderChain checks the log and that the folders still have the hash recorded last.
-Returns Folder, Hash, Files, Log and Head.
+Returns Folder, Hash, Files, Log, Head and Anchored. Head is the new chain hash of the log, always. Anchored is $null
+unless -AnchorEventLogSource is given: then it says whether the event log accepted the head. The head is anchored
+by this call alone, so no Register-CCFChainAnchor is needed in the process that records the folder.
 
 | Parameter | Description |
 |---|---|
 | `-Folder` | The folder, for example a report folder that will not change any more. |
 | `-LogPath` | The folder chain log. Defaults to CCF_Folders.log in the Logs folder. |
+| `-AnchorEventLogSource` | Also write the new head to the Windows Application log with this source name (see Save-CCFChainAnchor). Windows only, or the memory store (Set-CCFAnchorStore). |
+| `-AnchorEventId` | The event ID of that anchor. Defaults to 1100. |
 
 **Example 1**
 
@@ -121,7 +126,7 @@ Returns 'xxxxxxxxx…' (nine characters and the ellipsis).
 Packs logs, their rotated copies, their anchors and the result of checking them into one zip file.
 
 ```powershell
-Export-CCFEvidence [[-Path] <string[]>] [-Destination] <string> [[-EventLogSource] <string>] [[-EventId] <int>] [[-ChainId] <string>] [[-ChainKeyPath] <string>] [[-Folder] <string[]>] [[-FolderLog] <string>] [-Force] [-WhatIf] [-Confirm] [<CommonParameters>]
+Export-CCFEvidence [[-Path] <string[]>] [-Destination] <string> [[-EventLogSource] <string>] [[-EventId] <int>] [[-ChainId] <string>] [[-ChainKeyPath] <string>] [[-PublicKeyPath] <string[]>] [[-Folder] <string[]>] [[-FolderLog] <string>] [-Force] [-WhatIf] [-Confirm] [<CommonParameters>]
 ```
 
 For each log in -Path, copies the file and its rotated copies (with the file locked, so rotation cannot move
@@ -140,6 +145,7 @@ them. Supports -WhatIf and -Confirm.
 | `-EventId` | The event ID of those anchors. Defaults to 1100. |
 | `-ChainId` | The identifier the logs must carry (see Test-CCFLogChain -ChainId). |
 | `-ChainKeyPath` | The key file the logs were signed with (New-CCFChainKey). |
+| `-PublicKeyPath` | Public key files that check logs signed with a signing key (New-CCFSigningKey), see Test-CCFLogChain. |
 | `-Folder` | Folders to include as they are, for example report folders, with their hash (Get-CCFFolderHash). |
 | `-FolderLog` | The folder chain log (Add-CCFFolderHash): each folder in -Folder is compared with the hash recorded last. |
 | `-Force` | Replace the zip file if it exists. |
@@ -380,7 +386,7 @@ Moves the logs and user settings of this session to D:\AppData\Backup.
 Sets the log file for the session and rotates it when it is too large.
 
 ```powershell
-Initialize-CCFLogger [[-FileName] <string>] [[-Path] <string>] [[-MaxMB] <int>] [[-MaxRolling] <int>] [[-Chain] <string[]>] [[-ChainId] <string>] [[-ChainKeyPath] <string>] [-JsonOutput] [-Background] [-WriterInfo] [-NoConsole] [-Strict] [<CommonParameters>]
+Initialize-CCFLogger [[-FileName] <string>] [[-Path] <string>] [[-MaxMB] <int>] [[-MaxRolling] <int>] [[-Chain] <string[]>] [[-ChainId] <string>] [[-ChainKeyPath] <string>] [[-SigningKeyPath] <string>] [[-AnchorEventLogSource] <string>] [[-AnchorEventId] <int>] [[-AnchorMinimumSeconds] <int>] [-JsonOutput] [-Background] [-WriterInfo] [-NoConsole] [-Strict] [<CommonParameters>]
 ```
 
 Until this runs, Write-CCFLog writes System messages to the console only. Afterwards
@@ -404,6 +410,10 @@ CCF_<Category>.log file in the same folder.
 | `-Chain` | Categories whose log files are tamper-evident, for example 'Audit' and 'Security': every line ends with a hash of itself and of the line before, so Test-CCFLogChain finds a line that was changed, inserted or deleted. Use the category name, or 'System' for the session file. These entries are always written directly, also with -Background. |
 | `-ChainId` | Identifier of who writes the chain (letters, digits, '.', '-' and '_'), added to every chained line inside what is hashed. With it, Test-CCFLogChain -ChainId tells lines of another program or another copy apart. |
 | `-ChainKeyPath` | Sign the chained categories with the key in this file (New-CCFChainKey), so only who can read the key can write valid lines. Windows only. |
+| `-SigningKeyPath` | Sign the chained categories with the private key in this file (New-CCFSigningKey): each chained line then carries an ECDSA signature of its chain hash, so whoever cannot read the private key cannot write or change a line without Test-CCFLogChain -PublicKeyPath noticing. Checking needs only the public key. Windows only. Not with -ChainKeyPath. |
+| `-AnchorEventLogSource` | Anchor the heads of every chained category to the Windows Application log with this source name, as Register-CCFChainAnchor -EventLogSource does. Put it on the line that starts the logger in every process that writes those logs (a scheduled task, a console and a tray icon each start their own): the registration lives in the process, so the other processes need this line too. Windows only, or the memory store. |
+| `-AnchorEventId` | The event ID of those anchors. Defaults to 1100. |
+| `-AnchorMinimumSeconds` | Anchor at most once in this many seconds for each log (see Register-CCFChainAnchor). Defaults to 0: every line. |
 | `-WriterInfo` | Add to every line who wrote it: the account, whether the process was elevated and its process ID, as " #by=<account>;<elevated\|standard>;pid=<id>" (a "Writer" property in JSON). In chained logs it is part of what is hashed, so it cannot be changed afterwards. |
 | `-NoConsole` | Do not write the entries to the console (providers still receive them). For scheduled tasks and services, where nobody reads the console and writing to a redirected one is slow. |
 | `-Strict` | Entries of the chained categories, and Security and Audit records, that cannot be written throw an error instead of a warning, so a script can stop before doing something it could not record. |
@@ -499,6 +509,45 @@ New-CCFChainKey -Path 'C:\ProgramData\MyApp\chain.key' -Reader "$env:COMPUTERNAM
 ```
 
 Run as the administrator account: the key works for it and for the daily account, and for no other.
+
+## New-CCFSigningKey
+
+Creates the key that signs chained logs: a private key only the signing accounts can read, and a public key anyone can read.
+
+```powershell
+New-CCFSigningKey [-Path] <string> [-PublicKeyPath] <string> [[-Signer] <string[]>] [-Force] [-WhatIf] [-Confirm] [<CommonParameters>]
+```
+
+Creates an ECDSA P-256 key pair. The private key goes to -Path, protected for this computer with Windows DPAPI and
+with permissions that let only SYSTEM, the Administrators and the -Signer accounts read it. The public key goes to
+-PublicKeyPath as PEM, readable by every account and writable only by administrators. Initialize-CCFLogger
+-SigningKeyPath then signs every chained line with the private key ("#chain=<hash> #sig=<signature>"), and
+Test-CCFLogChain -PublicKeyPath checks the signatures with the public key alone.
+Create it from an elevated (administrator) session, because the private key's owner must be the Administrators. Windows only.
+Read Docs/Security.md for what this protects against and what it does not. Supports -WhatIf and -Confirm.
+
+| Parameter | Description |
+|---|---|
+| `-Path` | The private key file to create, outside the Logs folder. |
+| `-PublicKeyPath` | The public key file to create. Give it to whoever checks the logs. |
+| `-Signer` | Accounts (DOMAIN\user, user, or SIDs) that may read the private key to sign, besides SYSTEM and Administrators, for example 'NT AUTHORITY\LOCAL SERVICE' for a service. Accounts that are not listed cannot read it. |
+| `-Force` | Replace existing key files. Logs signed with the old key can then be checked only with the old public key. |
+
+**Example 1**
+
+```powershell
+New-CCFSigningKey -Path 'C:\ProgramData\MyApp\signing.key' -PublicKeyPath 'C:\ProgramData\MyApp\signing.pub' -Signer 'NT AUTHORITY\LOCAL SERVICE'
+```
+
+Run as administrator. The service signs the logs; any account can check them with the .pub file.
+
+**Example 2**
+
+```powershell
+Test-CCFLogChain -Path $auditLog -IncludeRotated -PublicKeyPath 'C:\ProgramData\MyApp\signing.pub'
+```
+
+Checks the signed log with the public key only; the private key is not needed.
 
 ## Protect-CCFLogFile
 
@@ -903,7 +952,7 @@ Shows which logs would be deleted.
 Anchors the current head of the chained logs now, whatever -MinimumSeconds says.
 
 ```powershell
-Save-CCFChainAnchor [[-Category] <string[]>] [<CommonParameters>]
+Save-CCFChainAnchor [[-Category] <string[]>] [[-EventLogSource] <string>] [[-EventId] <int>] [<CommonParameters>]
 ```
 
 For each chained category of the session (or the ones given), passes the last hash of its log to its
@@ -913,6 +962,8 @@ end of a task that anchors at most once in a while, so lines deleted after the l
 | Parameter | Description |
 |---|---|
 | `-Category` | Only these categories. By default, every chained category (Initialize-CCFLogger -Chain). |
+| `-EventLogSource` | Write the heads to the Windows Application log with this source name, now, without a registration in this process (see Register-CCFChainAnchor). Use it after writing a batch of lines, from any process, to anchor the log's head. Heads are written in the same format that Get-CCFChainAnchor reads. |
+| `-EventId` | The event ID of those anchors. Defaults to 1100. |
 
 **Example 1**
 
@@ -1076,13 +1127,14 @@ Returns $false: GUIDs are not treated as secrets.
 Checks a folder chain log (Add-CCFFolderHash) and that the folders still have the hash recorded last.
 
 ```powershell
-Test-CCFFolderChain [[-LogPath] <string>] [[-Root] <string>] [[-KeepDays] <int>] [[-ExpectedLastHash] <Object[]>] [[-EventLogSource] <string>] [[-EventId] <int>] [[-ChainKeyPath] <string>] [[-ChainId] <string>] [-IncludeRotated] [<CommonParameters>]
+Test-CCFFolderChain [[-LogPath] <string>] [[-Root] <string>] [[-KeepDays] <int>] [[-KeepFrom] <string>] [[-ExpectedLastHash] <Object[]>] [[-EventLogSource] <string>] [[-EventId] <int>] [[-ChainKeyPath] <string>] [[-ChainId] <string>] [[-PublicKeyPath] <string[]>] [-IncludeRotated] [<CommonParameters>]
 ```
 
 Runs Test-CCFLogChain on the log (with -IncludeRotated, -ExpectedLastHash, -EventLogSource, -ChainKeyPath and
 -ChainId as given), then compares each folder with the last hash recorded for it. Returns Valid, Reason,
 Entries, Folders, Changed (folders whose content changed), Missing (folders that no longer exist),
-DeletedEarly (missing folders recorded less than -KeepDays ago) and Chain (the Test-CCFLogChain result).
+DeletedEarly (missing folders whose -KeepFrom time is less than -KeepDays ago), ReasonCode and ReasonData (see
+Docs/Verification-Codes.md), and Chain (the Test-CCFLogChain result).
 Folders deleted on purpose, for example by age, are listed in Missing but do not make the result invalid,
 unless they were recorded less than -KeepDays ago.
 
@@ -1091,12 +1143,14 @@ unless they were recorded less than -KeepDays ago.
 | `-LogPath` | The folder chain log. Defaults to CCF_Folders.log in the Logs folder. |
 | `-Root` | Look for each folder by its name in this folder, instead of at the path recorded (the folders were moved). |
 | `-KeepDays` | Folders are kept at least this many days: a missing folder recorded more recently makes the result invalid. |
+| `-KeepFrom` | What KeepDays counts from. LastRecord (the default, as in earlier versions): the last time the folder was recorded, so a folder recorded again after a year and then deleted at 180 days is reported as deleted early. Created: the folder's creation time, as recorded with the folder (folders recorded before version 3.2 fall back to FirstRecord). FirstRecord: the first time the folder was recorded. Created is the one that matches a rule like "delete reports 180 days after they were made". Missing folders are still listed in Missing whichever is used. |
 | `-IncludeRotated` | Also check the rotated copies of the log. |
 | `-ExpectedLastHash` | Heads of the log kept elsewhere (see Test-CCFLogChain). |
 | `-EventLogSource` | Check the anchors of the log in the event log (see Test-CCFLogChain). |
 | `-EventId` | The event ID of those anchors. Defaults to 1100. |
 | `-ChainKeyPath` | The key the log was signed with (see Test-CCFLogChain). |
 | `-ChainId` | The identifier the log must carry (see Test-CCFLogChain). |
+| `-PublicKeyPath` | Public key files that check the signed lines (see Test-CCFLogChain). |
 
 **Example 1**
 
@@ -1155,11 +1209,13 @@ Checks that no line of the chained logs was changed or deleted, also against the
 Checks that nobody has changed, inserted or deleted lines of a log written with Initialize-CCFLogger -Chain.
 
 ```powershell
-Test-CCFLogChain [-Path] <string> [[-ExpectedLastHash] <Object[]>] [[-ChainId] <string>] [[-EventLogSource] <string>] [[-EventId] <int>] [[-ChainKeyPath] <string>] [[-ClockToleranceSeconds] <int>] [-IncludeRotated] [<CommonParameters>]
+Test-CCFLogChain [-Path] <string> [[-ExpectedLastHash] <Object[]>] [[-ChainId] <string>] [[-EventLogSource] <string>] [[-EventId] <int>] [[-ChainKeyPath] <string>] [[-PublicKeyPath] <string[]>] [[-PublicKeyFingerprint] <string>] [[-ClockToleranceSeconds] <int>] [-IncludeRotated] [<CommonParameters>]
 ```
 
 Recomputes the hash of every chained line from the one before. Returns Path, Entries (chained lines),
-Valid, BrokenAt (the first line number that does not match, or $null), Reason, LastHash and ChainId (the
+Valid, BrokenAt (the first line number that does not match, or $null), Reason, ReasonCode and ReasonData
+(a stable code for the reason and its details, to write your own message; see Docs/Verification-Codes.md),
+LastHash and ChainId (the
 identifier of the last line), ArchivedUntil, MissingHashes, ExternalHashes, KeyedEntries (lines signed with a
 chain key) and ClockWarnings (lines whose time is earlier than the line before by more than
 -ClockToleranceSeconds: the clock was set back, which can hide when something happened; they do not make the
@@ -1183,6 +1239,8 @@ copy kept elsewhere (-ExpectedLastHash).
 | `-EventLogSource` | Also check the anchors that Register-CCFChainAnchor -EventLogSource wrote for this file (Get-CCFChainAnchor, filtered by the file, its folder and -ChainId when given). Windows only. |
 | `-EventId` | The event ID of those anchors. Defaults to 1100. |
 | `-ChainKeyPath` | The key file the log was signed with (New-CCFChainKey). Without it, the key given to Initialize-CCFLogger in this session is used. A log with signed lines cannot be checked without the key. With the key, the last line must be signed and no unsigned line may follow a signed one, so the log cannot be rewritten without it. |
+| `-PublicKeyPath` | Public key files (New-CCFSigningKey) that check the signed lines. Only the public key is needed: anyone can check, and no one can sign with it. Without it, the public part of this session's signing key is used. A signed log cannot be checked without a public key, and a log whose last lines are not signed fails (as with a chain key). The copy of the public key you check with must come from a place the writer cannot change: administrators are the only ones who can change the file (see Docs/Security.md). |
+| `-PublicKeyFingerprint` | The SHA-256 of the public key you trust (New-CCFSigningKey returns it). Only a key with this fingerprint checks the log, so a replaced public key file is detected. |
 | `-ClockToleranceSeconds` | How far back the time of a line may be from the line before without a clock warning. Defaults to 5: lines from several processes can reach the file a little out of order. |
 
 **Example 1**
@@ -1462,7 +1520,8 @@ Write-CCFLogCritical [-Message] <string> [[-Data] <hashtable>] [<CommonParameter
 ```
 
 Shortcut for Write-CCFLog -Level CRITICAL, shown in magenta on the console, for
-failures that need immediate attention. Message and Data can be passed by position.
+failures that need immediate attention. It does the same and is kept for existing scripts; in new code, use
+Write-CCFLog -Level. Message and Data can be passed by position.
 
 | Parameter | Description |
 |---|---|
@@ -1486,7 +1545,8 @@ Write-CCFLogDebug [-Message] <string> [[-Data] <hashtable>] [<CommonParameters>]
 ```
 
 Shortcut for Write-CCFLog -Level DEBUG. Debug messages are only logged after
-Set-CCFLogLevel -Level DEBUG.
+Set-CCFLogLevel -Level DEBUG. It does the same as Write-CCFLog -Level DEBUG and is kept for existing scripts;
+in new code, use Write-CCFLog -Level.
 Message and Data can be passed by position.
 
 | Parameter | Description |
@@ -1511,7 +1571,8 @@ Write-CCFLogError [-Message] <string> [[-Data] <hashtable>] [<CommonParameters>]
 ```
 
 Shortcut for Write-CCFLog -Level ERROR, shown in red on the console. It only logs: it
-does not write to the error stream or stop the script. Message and Data can be passed by position.
+does not write to the error stream or stop the script. It does the same as Write-CCFLog -Level ERROR and is kept
+for existing scripts; in new code, use Write-CCFLog -Level. Message and Data can be passed by position.
 
 | Parameter | Description |
 |---|---|
@@ -1557,7 +1618,8 @@ Logs a message at INFO level.
 Write-CCFLogInfo [-Message] <string> [[-Data] <hashtable>] [<CommonParameters>]
 ```
 
-Shortcut for Write-CCFLog -Level INFO.
+Shortcut for Write-CCFLog -Level INFO. It does the same as Write-CCFLog -Level INFO and is kept for existing scripts:
+in new code, use Write-CCFLog -Level, which also takes a level from a variable.
 Message and Data can be passed by position.
 
 | Parameter | Description |
@@ -1581,7 +1643,8 @@ Logs a message at SUCCESS level.
 Write-CCFLogSuccess [-Message] <string> [[-Data] <hashtable>] [<CommonParameters>]
 ```
 
-Shortcut for Write-CCFLog -Level SUCCESS, shown in green on the console. Message and Data can be passed by position.
+Shortcut for Write-CCFLog -Level SUCCESS, shown in green on the console. It does the same and is kept for existing
+scripts; in new code, use Write-CCFLog -Level. Message and Data can be passed by position.
 
 | Parameter | Description |
 |---|---|
@@ -1604,7 +1667,8 @@ Logs a message at WARN level.
 Write-CCFLogWarn [-Message] <string> [[-Data] <hashtable>] [<CommonParameters>]
 ```
 
-Shortcut for Write-CCFLog -Level WARN, shown in yellow on the console. Message and Data can be passed by position.
+Shortcut for Write-CCFLog -Level WARN, shown in yellow on the console. It does the same and is kept for existing
+scripts; in new code, use Write-CCFLog -Level. Message and Data can be passed by position.
 
 | Parameter | Description |
 |---|---|

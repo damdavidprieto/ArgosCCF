@@ -57,10 +57,10 @@ Describe 'Anchors of your own' {
                 [pscustomobject]@{ Properties = @([pscustomobject]@{ Value = 'latido' }); TimeCreated = (Get-Date).AddMinutes(-1); Id = 1000 }
             )
             Mock -ModuleName ArgosCCF Get-WinEvent { $events }.GetNewClosure()
-            $anchors = @(Get-CCFAnchor -Source 'CassielV2' -EventId 1000, 1005 -Since (Get-Date).AddDays(-1))
+            $anchors = @(Get-CCFAnchor -Source 'ArgosTest' -EventId 1000, 1005 -Since (Get-Date).AddDays(-1))
             $anchors.Kind -join ',' | Should -Be 'auditoria,latido'
             $anchors[0].Text | Should -Be ('ef' * 32)
-            Should -Invoke -ModuleName ArgosCCF Get-WinEvent -Times 1 -ParameterFilter { $FilterXPath -match "Provider\[@Name='CassielV2'\]" -and $FilterXPath -match 'EventID=1000 or EventID=1005' -and $FilterXPath -match '@SystemTime>=' }
+            Should -Invoke -ModuleName ArgosCCF Get-WinEvent -Times 1 -ParameterFilter { $FilterXPath -match "Provider\[@Name='ArgosTest'\]" -and $FilterXPath -match 'EventID=1000 or EventID=1005' -and $FilterXPath -match '@SystemTime>=' }
         }
         finally { Set-CCFAnchorStore -Store Memory }
     }
