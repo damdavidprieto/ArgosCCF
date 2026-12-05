@@ -48,7 +48,7 @@ jobs:
 
       - name: Cache the modules (Windows)
         if: runner.os == 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/Documents/PowerShell/Modules/Pester
@@ -57,7 +57,7 @@ jobs:
 
       - name: Cache the modules (Linux and macOS)
         if: runner.os != 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.local/share/powershell/Modules/Pester
