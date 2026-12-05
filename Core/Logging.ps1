@@ -1063,6 +1063,20 @@ function Invoke-CCFChainAnchor {
     }
 }
 
+# Marks a verification result invalid. Code is stable (see Docs/Verification-Codes.md) so a caller can write its own
+# message; Reason is the English text; Data holds the details the code describes; BrokenAt is where the break is.
+function Set-CCFChainFailure {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes the result object it is given only.')]
+    [CmdletBinding()]
+    param([System.Collections.IDictionary]$Result, [string]$Code, [string]$Reason, [hashtable]$Data = @{}, [string]$BrokenAt)
+
+    $Result.Valid = $false
+    $Result.ReasonCode = $Code
+    $Result.Reason = $Reason
+    $Result.ReasonData = [pscustomobject]$Data
+    if ($BrokenAt) { $Result.BrokenAt = $BrokenAt }
+}
+
 function Test-CCFLogChain {
     <#
     .SYNOPSIS
@@ -1070,7 +1084,9 @@ function Test-CCFLogChain {
 
     .DESCRIPTION
         Recomputes the hash of every chained line from the one before. Returns Path, Entries (chained lines),
-        Valid, BrokenAt (the first line number that does not match, or $null), Reason, LastHash and ChainId (the
+        Valid, BrokenAt (the first line number that does not match, or $null), Reason, ReasonCode and ReasonData
+        (a stable code for the reason and its details, to write your own message; see Docs/Verification-Codes.md),
+        LastHash and ChainId (the
         identifier of the last line), ArchivedUntil, MissingHashes, ExternalHashes, KeyedEntries (lines signed with a
         chain key) and ClockWarnings (lines whose time is earlier than the line before by more than
         -ClockToleranceSeconds: the clock was set back, which can hide when something happened; they do not make the
@@ -1156,26 +1172,28 @@ function Test-CCFLogChain {
         for ($i = 100; $i -ge 1; $i--) { if ([System.IO.File]::Exists("$Path.$i")) { $files += "$Path.$i" } }
     }
     if ([System.IO.File]::Exists($Path)) { $files += $Path }
-    $result = [ordered]@{ Path = $Path; Entries = 0; Valid = $true; BrokenAt = $null; Reason = ''; LastHash = $null; ChainId = ''; ArchivedUntil = $null; MissingHashes = @(); ExternalHashes = 0; KeyedEntries = 0; ClockWarnings = @() }
+    $result = [ordered]@{ Path = $Path; Entries = 0; Valid = $true; BrokenAt = $null; Reason = ''; ReasonCode = ''; ReasonData = $null; LastHash = $null; ChainId = ''; ArchivedUntil = $null; MissingHashes = @(); ExternalHashes = 0; KeyedEntries = 0; ClockWarnings = @(); ClockWarningData = @() }
     # Copies deleted by rotation: the oldest copy left may start from the last hash of one of them.
     $starts = @{}
     Read-CCFArchivedUntil -Files $files -Signed:([bool]$ChainKeyPath) -Starts $starts -Result $result
     $clock = [System.Collections.Generic.List[string]]::new()
+    $clockData = [System.Collections.Generic.List[object]]::new()
     $seen = @{}
-    $chain = Test-CCFChainSequence -Files $files -Key $key -ChainId $ChainId -ClockToleranceSeconds $ClockToleranceSeconds -IncludeRotated:$IncludeRotated -Starts $starts -Seen $seen -Clock $clock -Result $result
+    $chain = Test-CCFChainSequence -Files $files -Key $key -ChainId $ChainId -ClockToleranceSeconds $ClockToleranceSeconds -IncludeRotated:$IncludeRotated -Starts $starts -Seen $seen -Clock $clock -ClockData $clockData -Result $result
     if (-not $chain.Completed) { return [pscustomobject]$result }
     $missing = @(Get-CCFMissingHash -ExpectedLastHash $ExpectedLastHash -Seen $seen -Starts $starts -ArchivedUntil $result.ArchivedUntil)
     $result.MissingHashes = $missing
     $result.ExternalHashes = @($ExpectedLastHash | Where-Object { $_ }).Count
     $result.ClockWarnings = $clock.ToArray()
+    $result.ClockWarningData = $clockData.ToArray()
     if ($ChainKeyPath -and $result.Entries -gt 0 -and -not $chain.LastKeyed) {
-        $result.Valid = $false; $result.Reason = 'The last lines are not signed with the chain key: the log was rewritten without it.'
+        Set-CCFChainFailure -Result $result -Code 'LastLinesNotSigned' -Reason 'The last lines are not signed with the chain key: the log was rewritten without it.'
     }
     if ($ChainId -and $result.Entries -gt 0 -and -not $result.ChainId) {
-        $result.Valid = $false; $result.Reason = 'No line carries the expected identifier.'
+        Set-CCFChainFailure -Result $result -Code 'ChainIdMissing' -Reason 'No line carries the expected identifier.' -Data @{ ExpectedChainId = $ChainId }
     }
     if ($missing.Count) {
-        $result.Valid = $false; $result.Reason = 'The saved last hash is no longer in the log: lines were deleted or the log was rewritten.'
+        Set-CCFChainFailure -Result $result -Code 'MissingAnchoredHash' -Reason 'The saved last hash is no longer in the log: lines were deleted or the log was rewritten.' -Data @{ MissingHashes = $missing }
     }
     return [pscustomobject]$result
 }
@@ -1216,6 +1234,7 @@ function Test-CCFChainSequence {
         [hashtable]$Starts,
         [hashtable]$Seen,
         [System.Collections.Generic.List[string]]$Clock,
+        [System.Collections.Generic.List[object]]$ClockData,
         [System.Collections.IDictionary]$Result
     )
 
@@ -1231,36 +1250,39 @@ function Test-CCFChainSequence {
             $part = Split-CCFChainLine -Line $line
             if (-not $part.Hash) {
                 if ($null -ne $Result.LastHash) {
-                    $Result.Valid = $false; $Result.BrokenAt = "${file}:$number"; $Result.Reason = 'A line without a chain hash follows chained lines: it was added or changed.'
+                    Set-CCFChainFailure -Result $Result -Code 'LineWithoutHash' -Reason 'A line without a chain hash follows chained lines: it was added or changed.' -BrokenAt "${file}:$number" -Data @{ File = $file; Line = $number }
                     return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
                 }
                 continue
             }
             if ($part.Keyed -and -not $Key) {
-                $Result.Valid = $false; $Result.BrokenAt = "${file}:$number"; $Result.Reason = 'The log is signed with a chain key: pass -ChainKeyPath (only the account that created the key can read it).'
+                Set-CCFChainFailure -Result $Result -Code 'ChainKeyRequired' -Reason 'The log is signed with a chain key: pass -ChainKeyPath (only the account that created the key can read it).' -BrokenAt "${file}:$number" -Data @{ File = $file; Line = $number }
                 return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
             }
             if (-not $part.Keyed -and $Result.KeyedEntries -gt 0) {
-                $Result.Valid = $false; $Result.BrokenAt = "${file}:$number"; $Result.Reason = 'An unsigned line follows signed lines: it was written by someone without the chain key.'
+                Set-CCFChainFailure -Result $Result -Code 'UnsignedLineAfterSigned' -Reason 'An unsigned line follows signed lines: it was written by someone without the chain key.' -BrokenAt "${file}:$number" -Data @{ File = $file; Line = $number }
                 return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
             }
             $lineKey = if ($part.Keyed) { $Key } else { $null }
             $first = $IncludeRotated -and $Result.Entries -eq 0 -and $null -eq $Result.LastHash
             $fromArchive = $first -and @($Starts.Keys | Where-Object { (Get-CCFChainHash -Previous $_ -Line $part.Text -Key $lineKey) -eq $part.Hash }).Count
-            if (-not $fromArchive -and $null -ne $previous -and (Get-CCFChainHash -Previous $previous -Line $part.Text -Key $lineKey) -ne $part.Hash) {
-                $Result.Valid = $false; $Result.BrokenAt = "${file}:$number"; $Result.Reason = 'The hash does not match the line and the one before it: this line, or one before it, was changed, inserted or deleted.'
+            $computed = if ($null -ne $previous) { Get-CCFChainHash -Previous $previous -Line $part.Text -Key $lineKey } else { $null }
+            if (-not $fromArchive -and $null -ne $previous -and $computed -ne $part.Hash) {
+                Set-CCFChainFailure -Result $Result -Code 'HashMismatch' -Reason 'The hash does not match the line and the one before it: this line, or one before it, was changed, inserted or deleted.' -BrokenAt "${file}:$number" -Data @{ File = $file; Line = $number; StoredHash = $part.Hash; ComputedHash = $computed }
                 return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
             }
             $lineId = Get-CCFChainLineId -Text $part.Text
             if ($ChainId -and $lineId -ne $ChainId -and ($lineId -or $Result.ChainId)) {
-                $Result.Valid = $false; $Result.BrokenAt = "${file}:$number"; $Result.Reason = 'The line does not carry the expected identifier: it was written by another program or another copy.'
+                Set-CCFChainFailure -Result $Result -Code 'ChainIdMismatch' -Reason 'The line does not carry the expected identifier: it was written by another program or another copy.' -BrokenAt "${file}:$number" -Data @{ File = $file; Line = $number; ExpectedChainId = $ChainId; FoundChainId = $lineId }
                 return [pscustomobject]@{ Completed = $false; LastKeyed = $lastKeyed }
             }
             $Result.ChainId = $lineId
             $time = Get-CCFLineTime -Line $part.Text
             if ($null -ne $time) {
                 if ($null -ne $lastTime -and ($lastTime - $time).TotalSeconds -gt $ClockToleranceSeconds) {
-                    $Clock.Add("${file}:${number}: $([int]($lastTime - $time).TotalSeconds) seconds earlier than the line before")
+                    $seconds = [int]($lastTime - $time).TotalSeconds
+                    $Clock.Add("${file}:${number}: $seconds seconds earlier than the line before")
+                    $ClockData.Add([pscustomobject]@{ Code = 'ClockBackwards'; File = $file; Line = $number; Seconds = $seconds })
                 }
                 if ($null -eq $lastTime -or $time -gt $lastTime) { $lastTime = $time }
             }
@@ -1785,9 +1807,9 @@ function Test-CCFHealth {
             if ($CCFChain.KeyPath) { $check.ChainKeyPath = $CCFChain.KeyPath }
             $registration = Get-CCFChainAnchorTarget -Category $category
             if ($null -ne $registration -and $null -ne $registration.EventLog) { $check.EventLogSource = $registration.EventLog.Source; $check.EventId = $registration.EventLog.EventId }
-            try { $result = Test-CCFLogChain @check; $pass = $result.Valid; $reason = $result.Reason }
-            catch { $pass = $false; $reason = $_.Exception.Message }
-            $report.Checks += @{ Target = "Chain:$category"; Pass = $pass; Reason = $reason }
+            try { $result = Test-CCFLogChain @check; $pass = $result.Valid; $reason = $result.Reason; $code = $result.ReasonCode }
+            catch { $pass = $false; $reason = $_.Exception.Message; $code = 'CheckFailed' }
+            $report.Checks += @{ Target = "Chain:$category"; Pass = $pass; Reason = $reason; ReasonCode = $code }
             if (-not $pass) { $report.Status = 'DEGRADED' }
         }
     }
@@ -2787,7 +2809,7 @@ function Export-CCFEvidenceLog {
         Path = $Log; Files = $files; Anchors = $anchors.Count
         Check = [ordered]@{
             Valid = $result.Valid; Entries = $result.Entries; KeyedEntries = $result.KeyedEntries; BrokenAt = if ($result.BrokenAt) { $result.BrokenAt.Replace($LogFolder, [System.IO.Path]::GetDirectoryName($Log)) } else { $null }
-            Reason = $result.Reason; LastHash = $result.LastHash; ChainId = $result.ChainId; ExternalHashes = $result.ExternalHashes
+            Reason = $result.Reason; ReasonCode = $result.ReasonCode; LastHash = $result.LastHash; ChainId = $result.ChainId; ExternalHashes = $result.ExternalHashes
             MissingHashes = $result.MissingHashes; ClockWarnings = @($result.ClockWarnings | ForEach-Object { $_.Replace($LogFolder, [System.IO.Path]::GetDirectoryName($Log)) })
             ArchivedUntil = if ($result.ArchivedUntil) { $result.ArchivedUntil.ToString('o') } else { $null }
         }
@@ -3003,11 +3025,19 @@ function Test-CCFFolderChain {
     $missing = $state.Missing
     $early = $state.DeletedEarly
     $reason = $chain.Reason
-    if (-not $reason -and $changed.Count) { $reason = "The content of $($changed.Count) folder(s) changed after it was recorded." }
-    if (-not $reason -and $early.Count) { $reason = "$($early.Count) folder(s) were deleted before $KeepDays days." }
+    $code = $chain.ReasonCode
+    $data = $chain.ReasonData
+    if (-not $reason -and $changed.Count) {
+        $reason = "The content of $($changed.Count) folder(s) changed after it was recorded."
+        $code = 'FolderChanged'; $data = [pscustomobject]@{ Paths = @($changed.Path) }
+    }
+    if (-not $reason -and $early.Count) {
+        $reason = "$($early.Count) folder(s) were deleted before $KeepDays days."
+        $code = 'FolderDeletedEarly'; $data = [pscustomobject]@{ Paths = @($early.Path); KeepDays = $KeepDays }
+    }
     return [pscustomobject]@{
-        Valid = $chain.Valid -and $changed.Count -eq 0 -and $early.Count -eq 0; Reason = $reason; Entries = $entries.Count; Folders = $last.Count
-        Changed = $changed; Missing = $missing; DeletedEarly = $early; Chain = $chain
+        Valid = $chain.Valid -and $changed.Count -eq 0 -and $early.Count -eq 0; Reason = $reason; ReasonCode = $code; ReasonData = $data
+        Entries = $entries.Count; Folders = $last.Count; Changed = $changed; Missing = $missing; DeletedEarly = $early; Chain = $chain
     }
 }
 
