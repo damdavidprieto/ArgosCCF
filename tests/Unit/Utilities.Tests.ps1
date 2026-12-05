@@ -36,7 +36,7 @@ Describe 'ConvertTo-CCFSafeText' {
 }
 
 Describe 'Read-CCFWinEvent' {
-    It 'returns the events Get-WinEvent finds, with the query and MaxEvents passed on' -Tag 'EventLog' {
+    It 'returns the events Get-WinEvent finds, with the query and MaxEvents passed on' -Tag 'EventLog', 'Windows' {
         Mock -ModuleName ArgosCCF Get-WinEvent { [pscustomobject]@{ Id = 1 }; [pscustomobject]@{ Id = 2 } }
 
         $events = @(Read-CCFWinEvent -LogName 'Application' -FilterXPath '*[System[EventID=1]]' -MaxEvents 5)
@@ -47,7 +47,7 @@ Describe 'Read-CCFWinEvent' {
         }
     }
 
-    It 'passes a FilterHashtable through unchanged' -Tag 'EventLog' {
+    It 'passes a FilterHashtable through unchanged' -Tag 'EventLog', 'Windows' {
         Mock -ModuleName ArgosCCF Get-WinEvent { [pscustomobject]@{ Id = 7036 } }
 
         $null = Read-CCFWinEvent -FilterHashtable @{ LogName = 'System'; Id = 7036 }
@@ -57,7 +57,7 @@ Describe 'Read-CCFWinEvent' {
         }
     }
 
-    It 'returns an empty list when no events match' -Tag 'EventLog' {
+    It 'returns an empty list when no events match' -Tag 'EventLog', 'Windows' {
         Mock -ModuleName ArgosCCF Get-WinEvent {
             throw [System.Management.Automation.ErrorRecord]::new(
                 [System.Exception]::new('No events were found that match the specified selection criteria.'),
@@ -68,7 +68,7 @@ Describe 'Read-CCFWinEvent' {
         @(Read-CCFWinEvent -LogName 'Application').Count | Should -Be 0
     }
 
-    It 'throws other errors instead of hiding them' -Tag 'EventLog' {
+    It 'throws other errors instead of hiding them' -Tag 'EventLog', 'Windows' {
         Mock -ModuleName ArgosCCF Get-WinEvent {
             throw [System.Management.Automation.ErrorRecord]::new(
                 [System.UnauthorizedAccessException]::new('Access is denied.'),

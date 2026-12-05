@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-05
+
+No change to the commands or their parameters.
+
+### Changed
+- The repository follows the common module standard: folders are lowercase (`docs/`, `tests/`, `examples/`), the
+  issue templates are `error`, `mejora` and `security`, there is a code of conduct, and Dependabot checks GitHub
+  Actions monthly in one group.
+- `build.ps1` takes `-ExcludeTag`. It prints the ten slowest tests, and it fails when one test takes longer than
+  10 seconds. Loading PSScriptAnalyzer and Pester is timed apart as `startup`, because it is not part of any test.
+- The signing test that kept its copies across rotation writes smaller lines, so it stays under 10 seconds.
+- CI reads the number of exported commands from the manifest instead of a fixed number, and a push to `main` runs
+  Windows only, because the pull request already ran every system. Changes that only touch `*.md`, `docs/` or
+  `examples/` do not start the workflow.
+- The manifest declares `RequireLicenseAcceptance = $false`.
+
+### Fixed
+- The README said the module runs on Windows PowerShell 5.1. It requires PowerShell 7 (`PowerShellVersion 7.0`).
+- A changelog line named a consuming application; it now has generic text.
+
 ## [3.2.0] - 2026-12-05
 
 Everything here is backward compatible: existing logs, keys, anchors and calls keep working.
@@ -17,10 +37,10 @@ Everything here is backward compatible: existing logs, keys, anchors and calls k
   signs every chained line (`#chain=<hash> #sig=<signature>`), and `Test-CCFLogChain -PublicKeyPath` checks the logs
   with the public key alone, with `-PublicKeyFingerprint` to pin it. Each signature covers the line's text as well as
   its chain hash, so changing a signed line breaks its signature, the first line of a file included. The threat model
-  and its limits are in `Docs/Security.md`.
+  and its limits are in `docs/Security.md`.
 - **Stable reason codes.** `Test-CCFLogChain`, `Test-CCFFolderChain`, `Test-CCFHealth` and `Export-CCFEvidence` return
   `ReasonCode` and `ReasonData` next to `Reason`, so a caller can write its own message. The codes are listed in
-  `Docs/Verification-Codes.md`.
+  `docs/Verification-Codes.md`.
 - **Anchors without state in the process.** `Initialize-CCFLogger -AnchorEventLogSource` (with `-AnchorEventId` and
   `-AnchorMinimumSeconds`) anchors the chained categories from one line at start-up. `Add-CCFFolderHash
   -AnchorEventLogSource` anchors the folder's head in the same call and returns `Anchored`. `Save-CCFChainAnchor
@@ -436,5 +456,5 @@ configuration, plugin and parallel execution commands keep working but are depre
 ## [1.0.0] - 2025-06-01
 
 ### Added
-- Initial release of Cassiel Core Foundation.
+- Initial release.
 - Basic logging and configuration management.

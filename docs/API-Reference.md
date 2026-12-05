@@ -1,6 +1,6 @@
 # ArgosCCF API reference
 
-Generated from the comment-based help by `Docs/New-ApiReference.ps1`. In PowerShell, `Get-Help <command> -Full` shows the same information.
+Generated from the comment-based help by `docs/New-ApiReference.ps1`. In PowerShell, `Get-Help <command> -Full` shows the same information.
 
 | Command | Synopsis |
 |---|---|
@@ -524,7 +524,7 @@ with permissions that let only SYSTEM, the Administrators and the -Signer accoun
 -SigningKeyPath then signs every chained line with the private key ("#chain=<hash> #sig=<signature>"), and
 Test-CCFLogChain -PublicKeyPath checks the signatures with the public key alone.
 Create it from an elevated (administrator) session, because the private key's owner must be the Administrators. Windows only.
-Read Docs/Security.md for what this protects against and what it does not. Supports -WhatIf and -Confirm.
+Read docs/Security.md for what this protects against and what it does not. Supports -WhatIf and -Confirm.
 
 | Parameter | Description |
 |---|---|
@@ -1134,7 +1134,7 @@ Runs Test-CCFLogChain on the log (with -IncludeRotated, -ExpectedLastHash, -Even
 -ChainId as given), then compares each folder with the last hash recorded for it. Returns Valid, Reason,
 Entries, Folders, Changed (folders whose content changed), Missing (folders that no longer exist),
 DeletedEarly (missing folders whose -KeepFrom time is less than -KeepDays ago), ReasonCode and ReasonData (see
-Docs/Verification-Codes.md), and Chain (the Test-CCFLogChain result).
+docs/Verification-Codes.md), and Chain (the Test-CCFLogChain result).
 Folders deleted on purpose, for example by age, are listed in Missing but do not make the result invalid,
 unless they were recorded less than -KeepDays ago.
 
@@ -1214,7 +1214,7 @@ Test-CCFLogChain [-Path] <string> [[-ExpectedLastHash] <Object[]>] [[-ChainId] <
 
 Recomputes the hash of every chained line from the one before. Returns Path, Entries (chained lines),
 Valid, BrokenAt (the first line number that does not match, or $null), Reason, ReasonCode and ReasonData
-(a stable code for the reason and its details, to write your own message; see Docs/Verification-Codes.md),
+(a stable code for the reason and its details, to write your own message; see docs/Verification-Codes.md),
 LastHash and ChainId (the
 identifier of the last line), ArchivedUntil, MissingHashes, ExternalHashes, KeyedEntries (lines signed with a
 chain key) and ClockWarnings (lines whose time is earlier than the line before by more than
@@ -1239,7 +1239,7 @@ copy kept elsewhere (-ExpectedLastHash).
 | `-EventLogSource` | Also check the anchors that Register-CCFChainAnchor -EventLogSource wrote for this file (Get-CCFChainAnchor, filtered by the file, its folder and -ChainId when given). Windows only. |
 | `-EventId` | The event ID of those anchors. Defaults to 1100. |
 | `-ChainKeyPath` | The key file the log was signed with (New-CCFChainKey). Without it, the key given to Initialize-CCFLogger in this session is used. A log with signed lines cannot be checked without the key. With the key, the last line must be signed and no unsigned line may follow a signed one, so the log cannot be rewritten without it. |
-| `-PublicKeyPath` | Public key files (New-CCFSigningKey) that check the signed lines. Only the public key is needed: anyone can check, and no one can sign with it. Without it, the public part of this session's signing key is used. A signed log cannot be checked without a public key, and a log whose last lines are not signed fails (as with a chain key). The copy of the public key you check with must come from a place the writer cannot change: administrators are the only ones who can change the file (see Docs/Security.md). |
+| `-PublicKeyPath` | Public key files (New-CCFSigningKey) that check the signed lines. Only the public key is needed: anyone can check, and no one can sign with it. Without it, the public part of this session's signing key is used. A signed log cannot be checked without a public key, and a log whose last lines are not signed fails (as with a chain key). The copy of the public key you check with must come from a place the writer cannot change: administrators are the only ones who can change the file (see docs/Security.md). |
 | `-PublicKeyFingerprint` | The SHA-256 of the public key you trust (New-CCFSigningKey returns it). Only a key with this fingerprint checks the log, so a replaced public key file is detected. |
 | `-ClockToleranceSeconds` | How far back the time of a line may be from the line before without a clock warning. Defaults to 5: lines from several processes can reach the file a little out of order. |
 

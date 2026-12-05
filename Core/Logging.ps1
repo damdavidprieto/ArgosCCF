@@ -710,7 +710,7 @@ function New-CCFSigningKey {
         -SigningKeyPath then signs every chained line with the private key ("#chain=<hash> #sig=<signature>"), and
         Test-CCFLogChain -PublicKeyPath checks the signatures with the public key alone.
         Create it from an elevated (administrator) session, because the private key's owner must be the Administrators. Windows only.
-        Read Docs/Security.md for what this protects against and what it does not. Supports -WhatIf and -Confirm.
+        Read docs/Security.md for what this protects against and what it does not. Supports -WhatIf and -Confirm.
 
     .PARAMETER Path
         The private key file to create, outside the Logs folder.
@@ -1389,7 +1389,7 @@ function Invoke-CCFChainAnchor {
     }
 }
 
-# Marks a verification result invalid. Code is stable (see Docs/Verification-Codes.md) so a caller can write its own
+# Marks a verification result invalid. Code is stable (see docs/Verification-Codes.md) so a caller can write its own
 # message; Reason is the English text; Data holds the details the code describes; BrokenAt is where the break is.
 function Set-CCFChainFailure {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes the result object it is given only.')]
@@ -1411,7 +1411,7 @@ function Test-CCFLogChain {
     .DESCRIPTION
         Recomputes the hash of every chained line from the one before. Returns Path, Entries (chained lines),
         Valid, BrokenAt (the first line number that does not match, or $null), Reason, ReasonCode and ReasonData
-        (a stable code for the reason and its details, to write your own message; see Docs/Verification-Codes.md),
+        (a stable code for the reason and its details, to write your own message; see docs/Verification-Codes.md),
         LastHash and ChainId (the
         identifier of the last line), ArchivedUntil, MissingHashes, ExternalHashes, KeyedEntries (lines signed with a
         chain key) and ClockWarnings (lines whose time is earlier than the line before by more than
@@ -1457,7 +1457,7 @@ function Test-CCFLogChain {
         check, and no one can sign with it. Without it, the public part of this session's signing key is used. A
         signed log cannot be checked without a public key, and a log whose last lines are not signed fails (as with a
         chain key). The copy of the public key you check with must come from a place the writer cannot change:
-        administrators are the only ones who can change the file (see Docs/Security.md).
+        administrators are the only ones who can change the file (see docs/Security.md).
 
     .PARAMETER PublicKeyFingerprint
         The SHA-256 of the public key you trust (New-CCFSigningKey returns it). Only a key with this fingerprint checks
@@ -2049,7 +2049,7 @@ function Register-CCFLogProvider {
         Once registered, Write-CCFLog calls the script block for every entry instead of writing
         it with Write-Host. The script block receives one hashtable argument with two keys:
         Entry (the log entry: Timestamp, Level, Category, Message, Data, Context) and Color.
-        Use it to route logs to a UI module such as HermesConsoleUI. If the provider throws,
+        Use it to route logs to a console UI module. If the provider throws,
         the entry is written to the console instead. Log files are not affected.
 
     .PARAMETER ProviderScript
@@ -2061,7 +2061,7 @@ function Register-CCFLogProvider {
             Write-ConsoleStatus -Message $e.Entry.Message -Type Info
         }
 
-        Shows every log message with HermesConsoleUI.
+        Shows every log message in a console UI.
     #>
     [CmdletBinding()]
     param(
@@ -3439,7 +3439,7 @@ function Test-CCFFolderChain {
         -ChainId as given), then compares each folder with the last hash recorded for it. Returns Valid, Reason,
         Entries, Folders, Changed (folders whose content changed), Missing (folders that no longer exist),
         DeletedEarly (missing folders whose -KeepFrom time is less than -KeepDays ago), ReasonCode and ReasonData (see
-        Docs/Verification-Codes.md), and Chain (the Test-CCFLogChain result).
+        docs/Verification-Codes.md), and Chain (the Test-CCFLogChain result).
         Folders deleted on purpose, for example by age, are listed in Missing but do not make the result invalid,
         unless they were recorded less than -KeepDays ago.
 

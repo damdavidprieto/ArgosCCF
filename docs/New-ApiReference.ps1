@@ -1,13 +1,13 @@
 ﻿<#
 .SYNOPSIS
-    Regenerates Docs/API-Reference.md from the comment-based help of the exported commands.
+    Regenerates docs/API-Reference.md from the comment-based help of the exported commands.
 
 .DESCRIPTION
     The help in the source files is the single source of truth. Run this script after changing
     a command's help; tests/QA checks that the reference lists every exported command.
 
 .EXAMPLE
-    ./Docs/New-ApiReference.ps1
+    ./docs/New-ApiReference.ps1
 #>
 [CmdletBinding()]
 param()
@@ -20,7 +20,7 @@ $common = [System.Management.Automation.PSCmdlet]::CommonParameters + [System.Ma
 $sb = [System.Text.StringBuilder]::new()
 $null = $sb.AppendLine('# ArgosCCF API reference')
 $null = $sb.AppendLine()
-$null = $sb.AppendLine('Generated from the comment-based help by `Docs/New-ApiReference.ps1`. In PowerShell, `Get-Help <command> -Full` shows the same information.')
+$null = $sb.AppendLine('Generated from the comment-based help by `docs/New-ApiReference.ps1`. In PowerShell, `Get-Help <command> -Full` shows the same information.')
 $null = $sb.AppendLine()
 
 $null = $sb.AppendLine('| Command | Synopsis |')

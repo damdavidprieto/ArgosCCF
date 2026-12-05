@@ -23,6 +23,9 @@
 .PARAMETER TestTag
     Run only the tests with one of these Pester tags, for example CrossPlatform. Without it, every test runs.
 
+.PARAMETER ExcludeTag
+    Skip the tests with any of these Pester tags, for example Slow.
+
 .PARAMETER PesterVersion
     The Pester version the tests use. It is installed for the current user when it is missing.
 
@@ -42,6 +45,7 @@ param(
     [switch]$SkipTests,
     [switch]$SkipBuild,
     [string[]]$TestTag,
+    [string[]]$ExcludeTag,
     [string]$PesterVersion = '5.9.1',
     [string]$PSScriptAnalyzerVersion = '1.25.0',
     [string]$TestResultPath
@@ -49,7 +53,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $moduleName = 'ArgosCCF'
-$testsPath = Join-Path $PSScriptRoot 'Tests'
+$testsPath = Join-Path $PSScriptRoot 'tests'
 $outputDir = Join-Path $PSScriptRoot "output/$moduleName"
 
 # Files and folders the module needs at runtime.
@@ -70,9 +74,18 @@ if ($InstallDependencies) {
     }
 }
 
+# Test limits: no single test may take longer than this, and the whole suite should fit the local budget.
+$maxTestSeconds = 10
+$suiteBudgetSeconds = 60
+
 if (-not $SkipAnalysis) {
     Write-Host 'Running PSScriptAnalyzer...' -ForegroundColor Cyan
+    # Starting the analyzer (loading its rules) is not part of any test: it is timed and printed apart.
+    $startup = [Diagnostics.Stopwatch]::StartNew()
     Import-Module PSScriptAnalyzer -RequiredVersion $PSScriptAnalyzerVersion
+    $null = Invoke-ScriptAnalyzer -ScriptDefinition 'Get-Date' -ErrorAction Stop
+    $startup.Stop()
+    Write-Host ('startup: {0:N1} s (PSScriptAnalyzer, not counted in the test limit)' -f $startup.Elapsed.TotalSeconds) -ForegroundColor DarkGray
     $settings = Join-Path $PSScriptRoot 'PSScriptAnalyzerSettings.psd1'
     $sources = $runtimeItems | ForEach-Object { Join-Path $PSScriptRoot $_ } |
         Get-ChildItem -Recurse -Include '*.ps1', '*.psm1', '*.psd1' -File
@@ -93,7 +106,10 @@ if (-not $SkipAnalysis) {
 
 if (-not $SkipTests) {
     Write-Host 'Running Pester tests...' -ForegroundColor Cyan
+    $startup = [Diagnostics.Stopwatch]::StartNew()
     Import-Module Pester -RequiredVersion $PesterVersion
+    $startup.Stop()
+    Write-Host ('startup: {0:N1} s (Pester, not counted in the test limit)' -f $startup.Elapsed.TotalSeconds) -ForegroundColor DarkGray
     $config = New-PesterConfiguration
     $config.Run.Path = $testsPath
     $config.Run.PassThru = $true
@@ -109,13 +125,28 @@ if (-not $SkipTests) {
         $config.Filter.Tag = $TestTag
         Write-Host "Only the tests tagged $($TestTag -join ', ') run." -ForegroundColor Cyan
     }
+    if ($ExcludeTag) {
+        $config.Filter.ExcludeTag = $ExcludeTag
+        Write-Host "The tests tagged $($ExcludeTag -join ', ') are skipped." -ForegroundColor Cyan
+    }
     # The tests write logs and user settings to a temporary data folder, never to your own.
     $previousDataPath = $env:CCF_DATA_PATH
     $env:CCF_DATA_PATH = Join-Path ([System.IO.Path]::GetTempPath()) ('ArgosCCF-tests-' + [guid]::NewGuid().ToString('N'))
+    $suite = [Diagnostics.Stopwatch]::StartNew()
     try { $result = Invoke-Pester -Configuration $config }
     finally {
         Remove-Item -LiteralPath $env:CCF_DATA_PATH -Recurse -Force -ErrorAction SilentlyContinue
         $env:CCF_DATA_PATH = $previousDataPath
+    }
+    $suite.Stop()
+    Write-Host ('Ten slowest tests:') -ForegroundColor Cyan
+    $result.Tests | Sort-Object Duration -Descending | Select-Object -First 10 |
+        ForEach-Object { '{0,8:N2} s  {1}' -f $_.Duration.TotalSeconds, $_.ExpandedPath } | Out-Host
+    Write-Host ('Suite: {0:N1} s (budget {1} s locally)' -f $suite.Elapsed.TotalSeconds, $suiteBudgetSeconds) -ForegroundColor Cyan
+    if ($suite.Elapsed.TotalSeconds -gt $suiteBudgetSeconds) { Write-Warning "The suite took longer than $suiteBudgetSeconds s." }
+    $slow = @($result.Tests | Where-Object { $_.Duration.TotalSeconds -gt $maxTestSeconds })
+    if ($slow) {
+        throw "$($slow.Count) test(s) take longer than $maxTestSeconds s: $($slow.ExpandedPath -join '; ')"
     }
     if ($result.FailedCount -gt 0) {
         throw "$($result.FailedCount) test(s) failed."

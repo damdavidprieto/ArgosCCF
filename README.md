@@ -2,42 +2,51 @@
 
 [![CI](https://github.com/damdavidprieto/ArgosCCF/actions/workflows/ci.yml/badge.svg)](https://github.com/damdavidprieto/ArgosCCF/actions/workflows/ci.yml)
 [![PowerShell Gallery](https://img.shields.io/powershellgallery/v/ArgosCCF.svg)](https://www.powershellgallery.com/packages/ArgosCCF)
+[![PowerShell 7](https://img.shields.io/badge/PowerShell-7.0%2B-blue.svg)](https://learn.microsoft.com/powershell/scripting/install/installing-powershell)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Secure logging for PowerShell scripts. Passwords, tokens and keys are removed **before** anything is
-written, so a deployment, backup or sync script cannot leak them into a log file, the console or a
-SIEM.
+Secure logging for PowerShell 7 scripts. Passwords, tokens and keys are removed **before** anything is written,
+so a deployment, backup or sync script cannot leak them into a log file, the console or a SIEM.
 
 ```powershell
+Initialize-CCFLogger -Path (Join-Path $PSScriptRoot 'logs') -FileName 'Deploy.log'
+Register-CCFSecret -Credential (Get-Credential)
 Write-CCFLogInfo 'Connecting: Server=db01;User Id=sa;Password=P@ss w0rd;Encrypt=True'
-# [2026-11-15T10:00:00.000Z] [INFO] [System] Connecting: Server=db01;User Id=sa;Password=[REDACTED];Encrypt=True
-
-Write-CCFLogInfo "GET https://admin:S3cret@files.contoso.com with Authorization: Bearer $jwt"
-# ... GET https://admin:[REDACTED]@files.contoso.com with Authorization: Bearer [REDACTED]
+Write-CCFLog -Message 'Calling the API' -Data @{ Uri = $uri; ApiKey = $key }
+Write-CCFAuditRecord -Action 'Deploy' -User $env:USERNAME -Resource 'web01'
+# The first entry is written as: ... Connecting: Server=db01;User Id=sa;Password=[REDACTED];Encrypt=True
 ```
 
-- **Redaction that knows the formats**: key/value pairs and JSON (`"password": "..."`, values with
-  spaces), connection strings, credentials in URLs, `Authorization` headers, bearer tokens, private key
-  blocks, JSON web tokens, and GitHub, AWS, Slack, Stripe, Google, npm and `sk-` keys. Random-looking
-  strings are caught too, while GUIDs, SIDs, hashes, paths and host names are left alone.
-- **Command lines**: `net user`, `schtasks /rp`, `curl -u`, `-Password x`, `--token x` and more, for scripts that log what
-  they or others run. A PowerShell `-EncodedCommand` is replaced by a short fingerprint.
-- **Your own secrets, wherever they appear**: `Register-CCFSecret` takes the values your script reads
-  (or a `PSCredential`) and redacts them in any format, even inside an error message from another
-  module. `Register-CCFRedactionPattern` adds formats specific to your organization.
-- **Fails closed**: every rule has a time limit. If one runs out or fails, the whole text is replaced
-  rather than written unchecked.
-- **Works with any logger**: `Protect-CCFSensitiveData` redacts text, hashtables, objects and arrays
-  for PSFramework, `Write-Verbose` or your own code, and `Protect-CCFLogFile` cleans transcripts and
-  logs that were already written.
-- **Logs you can trust**: one entry is always one line, so messages cannot forge entries or hide text
-  with terminal escapes. Security and audit records go to their own files, and entries can also go to
-  a SIEM.
-- **Logs stay yours**: they are kept per user, outside the module folder, so updating or removing the
-  module keeps them and an all-users install works without administrator rights.
+## What it does
 
-Windows PowerShell 5.1 and PowerShell 7+ on Windows, Linux and macOS. No dependencies. Every command
-has full help: `Get-Help Protect-CCFSensitiveData -Full`.
+- **Redaction that knows the formats**: key/value pairs and JSON (`"password": "..."`, values with spaces),
+  connection strings, credentials in URLs, `Authorization` headers, bearer tokens, private key blocks, JSON web
+  tokens, and GitHub, AWS, Slack, Stripe, Google, npm and `sk-` keys. Random-looking strings are caught too, while
+  GUIDs, SIDs, hashes, paths and host names are left alone.
+- **Command lines**: `net user`, `schtasks /rp`, `curl -u`, `-Password x`, `--token x` and more. A PowerShell
+  `-EncodedCommand` is replaced by a short fingerprint.
+- **Your own secrets, wherever they appear**: `Register-CCFSecret` takes the values your script reads (or a
+  `PSCredential`) and redacts them in any format, even inside an error message from another module.
+  `Register-CCFRedactionPattern` adds formats specific to your organization.
+- **Fails closed**: every rule has a time limit. If one runs out or fails, the whole text is replaced rather than
+  written unchecked.
+- **Works with any logger**: `Protect-CCFSensitiveData` redacts text, hashtables, objects and arrays for
+  PSFramework, `Write-Verbose` or your own code, and `Protect-CCFLogFile` cleans transcripts and logs that were
+  already written.
+- **Logs you can check**: one entry is always one line, so messages cannot forge entries or hide text with terminal
+  escapes. Chained logs show a changed or deleted line, also across rotation. Signed logs (ECDSA P-256) can be checked
+  with a public key alone. Security and audit records go to their own files, and entries can also go to a SIEM.
+- **Logs stay yours**: they are kept per user, outside the module folder, so updating or removing the module keeps
+  them and an all-users install works without administrator rights.
+
+## What it does not do
+
+- It does not encrypt logs. Protect the folder with file permissions, or with BitLocker.
+- Redaction matches the formats it knows and the values you register. A secret in a format it does not know, and not
+  registered, is not caught by the pattern rules (the random-string check is a heuristic).
+- A signature proves that a signed line has not changed since it was written with the key. It does not prove who
+  wrote it or that the writer was honest. The limits are in [docs/Security.md](docs/Security.md).
+- It runs on PowerShell 7.0 or later only. Windows PowerShell 5.1 is not supported.
 
 ## Installation
 
@@ -45,7 +54,8 @@ has full help: `Get-Help Protect-CCFSensitiveData -Full`.
 Install-Module -Name ArgosCCF -Scope CurrentUser
 ```
 
-The module loads automatically the first time you call one of its commands.
+The module loads automatically the first time you call one of its commands. Every command has full help:
+`Get-Help Protect-CCFSensitiveData -Full`.
 
 ## Quick start
 
@@ -62,14 +72,13 @@ Write-CCFSecurityRecord -Type 'PathTraversal' -Source 'UserInput' -Payload '../.
 try { Invoke-Deployment } catch { Write-CCFErrorRecord -ErrorRecord $_ -Context 'Deploy' }
 ```
 
-Without `-Path`, logs go to `ArgosCCF\Logs` under `%LOCALAPPDATA%` (`$XDG_DATA_HOME` or
-`~/.local/share` on Linux and macOS), or under `$env:CCF_DATA_PATH` when it is set.
-`Get-CCFPath -Target Logs` shows where. `Initialize-CCFLogger -JsonOutput` writes one JSON object per
-line for a log shipper.
+Without `-Path`, logs go to `ArgosCCF\Logs` under `%LOCALAPPDATA%` (`$XDG_DATA_HOME` or `~/.local/share` on Linux
+and macOS), or under `$env:CCF_DATA_PATH` when it is set. `Get-CCFPath -Target Logs` shows where.
+`Initialize-CCFLogger -JsonOutput` writes one JSON object per line for a log shipper.
 
-For scripts that log a lot, `Initialize-CCFLogger -Background` writes the files from a background
-worker, so each call takes about half the time. Errors, critical entries and security and audit
-records still wait until they are on disk, and nothing queued is lost when PowerShell exits.
+For scripts that log a lot, `Initialize-CCFLogger -Background` writes the files from a background worker. Errors,
+critical entries and security and audit records still wait until they are on disk, and nothing queued is lost when
+PowerShell exits.
 
 ### With another logger, or on existing files
 
@@ -81,10 +90,8 @@ Start-Transcript -Path .\deploy.txt; .\Deploy.ps1; Stop-Transcript
 Protect-CCFLogFile -Path .\deploy.txt                # writes deploy.redacted.txt
 ```
 
-`Get-CCFRedactionPattern` lists every rule in the order it is applied. See
-[Security](Docs/Security.md) for exactly what is redacted and what is not.
-
-More in [`Examples/`](Examples/). Each example runs as part of the tests.
+`Get-CCFRedactionPattern` lists every rule in the order it is applied. See [Security](docs/Security.md) for exactly
+what is redacted and what is not. More in [`examples/`](examples/); each example runs as part of the tests.
 
 ## Commands
 
@@ -104,9 +111,9 @@ they are kept, so existing scripts keep working, and new code can use either.
 Anchors: a process that writes chained logs can anchor them with one line, `Initialize-CCFLogger -AnchorEventLogSource`,
 and `Save-CCFChainAnchor -EventLogSource` or `Add-CCFFolderHash -AnchorEventLogSource` anchor a call without any
 registration. `Register-CCFChainAnchor` is still there for your own callback. Checks report a stable `ReasonCode`
-with the details in `ReasonData` ([verification codes](Docs/Verification-Codes.md)).
+with the details in `ReasonData` ([verification codes](docs/Verification-Codes.md)).
 
-See the [API reference](Docs/API-Reference.md) for every command.
+See the [API reference](docs/API-Reference.md) for every command.
 
 ### Removed in 2.0.0
 
@@ -115,16 +122,25 @@ commands, `Submit-CCFHeartbeat` and the old aliases (`Log-Info`, `Init-CCFLogger
 gone: ArgosCCF is now only logging and redaction. Alternatives: the
 [Configuration](https://www.powershellgallery.com/packages/Configuration) or
 [PSFramework](https://www.powershellgallery.com/packages/PSFramework) modules for configuration, ordinary modules for
-plugins, and `ForEach-Object -Parallel` (PowerShell 7) or [ThreadJob](https://www.powershellgallery.com/packages/ThreadJob)
-for parallel work. Use the full names of the commands; see the [changelog](CHANGELOG.md) for the list.
+plugins, and `ForEach-Object -Parallel` or [ThreadJob](https://www.powershellgallery.com/packages/ThreadJob) for
+parallel work. Use the full names of the commands; see the [changelog](CHANGELOG.md) for the list.
 
-## Documentation
+## Comparison with other modules
 
-- [Security](Docs/Security.md): what is redacted, what is not, the signed logs and their limits, and a checklist
-- [Verification codes](Docs/Verification-Codes.md): the stable `ReasonCode` of every failed check
-- [Getting started](Docs/Getting-Started.md)
-- [Module structure](Docs/Module-Structure.md)
-- [API reference](Docs/API-Reference.md)
+Checked on 2026-12-05 by reading each module's README on the PowerShell Gallery and on GitHub. We have not reviewed
+their full documentation, so a feature that is not in those READMEs may still exist.
+
+| Module | What the README describes | What ArgosCCF adds |
+|---|---|---|
+| [PSFramework](https://www.powershellgallery.com/packages/PSFramework) | A general framework for scripts: configuration, logging, utilities | Redaction before output, signed and chained logs, anchors. Use both: `Protect-CCFSensitiveData` works in front of PSFramework's logger |
+| [PoShLog](https://www.powershellgallery.com/packages/PoShLog) | Structured events to consoles, files and log servers, through sinks | Redaction of secrets and chained or signed logs. The README does not mention either |
+| [PSLogs](https://www.powershellgallery.com/packages/PSLogs) | A logging module, with a short logging section in its README | Redaction of secrets, chained or signed logs and anchors. The README does not mention them |
+
+## Platforms and tests
+
+- **Windows**: the whole test suite, the analyzer, the package, and an `Install-Module` check from a local repository.
+- **Linux and macOS**: the tests tagged `CrossPlatform` (they do not need Windows, the event log, or the registry), the
+  analyzer, the package, and a check that the package imports and writes one log line.
 
 ## Development
 
@@ -133,16 +149,20 @@ for parallel work. Use the full names of the commands; see the [changelog](CHANG
 .\build.ps1                        # analysis, tests, and the package in output\ArgosCCF
 ```
 
-The repository follows the layout of the [Sampler](https://github.com/gaelcolas/Sampler) module
-template: the package is built from the runtime files only, and the QA tests check that every
-command has complete help, that the code passes PSScriptAnalyzer with
-[`PSScriptAnalyzerSettings.psd1`](PSScriptAnalyzerSettings.psd1) (including Windows PowerShell 5.1
-compatibility) and that the changelog is up to date. The tests write logs to a temporary data folder
-(`$env:CCF_DATA_PATH`), never to yours. CI runs on Windows PowerShell 5.1 and on PowerShell 7 on
-Windows, Linux and macOS, and installs the package with `Install-Module`. Pushing a `v*` tag
-publishes the version to the PowerShell Gallery.
+`build.ps1` takes `-SkipAnalysis`, `-SkipTests`, `-SkipBuild`, `-TestTag` and `-ExcludeTag`. Tests are tagged
+`CrossPlatform`, `Windows` or `Slow`. No single test may take more than 10 seconds; the suite should take less than
+60 seconds locally, and the ten slowest tests are printed after every run. The tests write logs to a temporary data
+folder (`$env:CCF_DATA_PATH`), never to yours.
 
 See [CONTRIBUTING](.github/CONTRIBUTING.md), [SECURITY](SECURITY.md) and the [CHANGELOG](CHANGELOG.md).
+
+## Documentation
+
+- [Security](docs/Security.md): what is redacted, what is not, the signed logs and their limits, and a checklist
+- [Verification codes](docs/Verification-Codes.md): the stable `ReasonCode` of every failed check
+- [Getting started](docs/Getting-Started.md)
+- [Module structure](docs/Module-Structure.md)
+- [API reference](docs/API-Reference.md)
 
 ## License
 

@@ -21,15 +21,15 @@ suite, and Linux and macOS with the tests tagged `CrossPlatform`.
   and to `Export-ModuleMember` in `ArgosCCF.psm1`. The QA tests fail if the lists differ. Use an
   approved verb (`Get-Verb`) and a singular noun; keep an alias when renaming.
 - **Help:** every exported command needs comment-based help with a synopsis, a description, an
-  example and a description for each parameter (`Tests/QA/Module.Tests.ps1` checks it). Then run
-  `./Docs/New-ApiReference.ps1` to update the API reference.
+  example and a description for each parameter (`tests/QA/Module.Tests.ps1` checks it). Then run
+  `./docs/New-ApiReference.ps1` to update the API reference.
 - **Analyzer:** the code must have no findings with `PSScriptAnalyzerSettings.psd1`. If a rule does not
   apply, suppress it on that function with `SuppressMessageAttribute` and a justification.
 - **Paths and names:** anything that becomes a file name (log categories, configuration names) must be
   validated, and paths compared after `[IO.Path]::GetFullPath`.
 - **Encoding:** read and write files with `-Encoding UTF8`, and save source files that contain
   non-ASCII characters as UTF-8 with BOM, which is the convention of this repository.
-- **Tests:** add or update tests in `Tests/Unit` or `Tests/Integration`. Examples in `Examples/` run
+- **Tests:** add or update tests in `tests/Unit` or `tests/Integration`. Examples in `examples/` run
   as tests and must clean up any file they create.
 - **Changelog:** describe the change under `## [Unreleased]` in `CHANGELOG.md`.
 

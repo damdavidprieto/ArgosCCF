@@ -1,5 +1,5 @@
 ﻿<#
-    Quality checks shared by HermesConsoleUI, ArgosCCF and ThemisRules, modeled on the QA tests
+    Quality checks shared by the modules that follow the same standard, modeled on the QA tests
     of the Sampler module template: every exported command is documented, the code passes
     PSScriptAnalyzer with the repository settings, the changelog follows Keep a Changelog and
     the manifest has the metadata the PowerShell Gallery shows.
