@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-05
+
+Everything here is backward compatible: existing logs, keys, anchors and calls keep working.
+
+### Added
+- **Signed logs.** `New-CCFSigningKey` creates an ECDSA P-256 key pair: the private key is protected by its permissions
+  and by DPAPI for the computer, the public key is a PEM file anyone can read. `Initialize-CCFLogger -SigningKeyPath`
+  signs every chained line (`#chain=<hash> #sig=<signature>`), and `Test-CCFLogChain -PublicKeyPath` checks the logs
+  with the public key alone, with `-PublicKeyFingerprint` to pin it. The threat model and its limits are in
+  `Docs/Security.md`.
+- **Stable reason codes.** `Test-CCFLogChain`, `Test-CCFFolderChain`, `Test-CCFHealth` and `Export-CCFEvidence` return
+  `ReasonCode` and `ReasonData` next to `Reason`, so a caller can write its own message. The codes are listed in
+  `Docs/Verification-Codes.md`.
+- **Anchors without state in the process.** `Initialize-CCFLogger -AnchorEventLogSource` (with `-AnchorEventId` and
+  `-AnchorMinimumSeconds`) anchors the chained categories from one line at start-up. `Add-CCFFolderHash
+  -AnchorEventLogSource` anchors the folder's head in the same call and returns `Anchored`. `Save-CCFChainAnchor
+  -EventLogSource` anchors the current heads without a registration.
+- **Folder age from creation.** `Test-CCFFolderChain -KeepFrom` chooses what `-KeepDays` counts from: `LastRecord`
+  (the default, as before), `FirstRecord` or `Created`. Folders now keep their creation time in their record
+  (`#created=`); records from earlier versions fall back to `FirstRecord`.
+- With a public key, a log whose last lines are not signed fails with `LastLinesNotSigned`, as with a chain key.
+
+### Changed
+- `Test-CCFFolderChain` reports `FolderDeletedEarly` with `KeepFrom` in its `ReasonData`.
+- The help of `Write-CCFLogInfo`, `Write-CCFLogSuccess`, `Write-CCFLogWarn`, `Write-CCFLogError`, `Write-CCFLogCritical`
+  and `Write-CCFLogDebug` says they do the same as `Write-CCFLog -Level` and are kept for existing scripts. README
+  explains which to use.
+
 ## [3.1.0] - 2026-12-04
 
 ### Added

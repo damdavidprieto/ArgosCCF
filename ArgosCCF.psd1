@@ -1,6 +1,6 @@
 ﻿@{
     RootModule           = 'ArgosCCF.psm1'
-    ModuleVersion        = '3.1.0'
+    ModuleVersion        = '3.2.0'
     CompatiblePSEditions = @('Core')
     GUID                 = 'a4ce1d7d-c89a-46eb-9a85-5edccd5dab32'
     Author               = 'David Prieto'
@@ -63,6 +63,7 @@
         'Read-CCFWinEvent'
         'Update-CCFInventory'
         'Read-CCFLogTail'
+        'New-CCFSigningKey'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

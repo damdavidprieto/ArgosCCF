@@ -92,9 +92,19 @@ More in [`Examples/`](Examples/). Each example runs as part of the tests.
 |---|---|
 | Redaction | `Protect-CCFSensitiveData`, `Protect-CCFLogFile`, `Register-CCFSecret`, `Unregister-CCFSecret`, `Register-CCFRedactionPattern`, `Unregister-CCFRedactionPattern`, `Get-CCFRedactionPattern`, `Test-CCFEntropyContent`, `Set-CCFRedactionOption` |
 | Logging | `Initialize-CCFLogger`, `Write-CCFLog`, `Write-CCFLogInfo`, `Write-CCFLogSuccess`, `Write-CCFLogWarn`, `Write-CCFLogError`, `Write-CCFLogCritical`, `Write-CCFLogDebug`, `Write-CCFLogHeader`, `Set-CCFLogLevel`, `Register-CCFLogProvider`, `Register-CCFSIEMProvider`, `Remove-CCFOldLog`, `Get-CCFLogWriter`, `Wait-CCFLogWriter`, `Stop-CCFLogWriter` |
-| Security and audit records | `Write-CCFSecurityRecord`, `Write-CCFAuditRecord`, `Write-CCFErrorRecord`, `Test-CCFLogChain`, `Get-CCFLogChainHead`, `Register-CCFChainAnchor`, `Save-CCFChainAnchor`, `Get-CCFChainAnchor`, `New-CCFChainKey`, `Export-CCFEvidence` |
+| Security and audit records | `Write-CCFSecurityRecord`, `Write-CCFAuditRecord`, `Write-CCFErrorRecord`, `Test-CCFLogChain`, `Get-CCFLogChainHead`, `Register-CCFChainAnchor`, `Save-CCFChainAnchor`, `Get-CCFChainAnchor`, `New-CCFChainKey`, `New-CCFSigningKey`, `Export-CCFEvidence` |
 | Anchors and folders | `Write-CCFAnchor`, `Get-CCFAnchor`, `Set-CCFAnchorStore`, `Get-CCFFolderHash`, `Add-CCFFolderHash`, `Test-CCFFolderChain` |
+| Reading other programs' output | `Read-CCFLogTail` (new lines of logs another program writes), `Read-CCFWinEvent` (Windows events, empty when none match), `ConvertTo-CCFSafeText` (text from outside, as one safe line), `Update-CCFInventory` (what appeared, disappeared or changed) |
 | Environment | `Get-CCFPath`, `Initialize-CCFEnvironment`, `Test-CCFHealth` |
+
+Which logging command to use: `Write-CCFLog -Level <level>` is the general one. `Write-CCFLogInfo`, `Write-CCFLogSuccess`,
+`Write-CCFLogWarn`, `Write-CCFLogError`, `Write-CCFLogCritical` and `Write-CCFLogDebug` do the same for one fixed level;
+they are kept, so existing scripts keep working, and new code can use either.
+
+Anchors: a process that writes chained logs can anchor them with one line, `Initialize-CCFLogger -AnchorEventLogSource`,
+and `Save-CCFChainAnchor -EventLogSource` or `Add-CCFFolderHash -AnchorEventLogSource` anchor a call without any
+registration. `Register-CCFChainAnchor` is still there for your own callback. Checks report a stable `ReasonCode`
+with the details in `ReasonData` ([verification codes](Docs/Verification-Codes.md)).
 
 See the [API reference](Docs/API-Reference.md) for every command.
 
@@ -110,7 +120,8 @@ for parallel work. Use the full names of the commands; see the [changelog](CHANG
 
 ## Documentation
 
-- [Security](Docs/Security.md): what is redacted, what is not, and a checklist
+- [Security](Docs/Security.md): what is redacted, what is not, the signed logs and their limits, and a checklist
+- [Verification codes](Docs/Verification-Codes.md): the stable `ReasonCode` of every failed check
 - [Getting started](Docs/Getting-Started.md)
 - [Module structure](Docs/Module-Structure.md)
 - [API reference](Docs/API-Reference.md)
