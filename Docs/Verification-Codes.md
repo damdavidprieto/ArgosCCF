@@ -25,7 +25,7 @@ this account cannot read) throws, and `Test-CCFHealth` reports it with the code 
 | `ChainIdMissing` | `Test-CCFLogChain` | No line carries the expected chain identifier. | `ExpectedChainId` |
 | `MissingAnchoredHash` | `Test-CCFLogChain` | A hash saved earlier (`-ExpectedLastHash`) is no longer in the log: lines were deleted, or the log was rewritten. | `MissingHashes` |
 | `PublicKeyRequired` | `Test-CCFLogChain` | The log is signed with a signing key and there is no public key to check it (`-PublicKeyPath`, or the session's signing key). | `File`, `Line` |
-| `SignatureInvalid` | `Test-CCFLogChain` | The signature of a line does not match any public key given: it was not written with the signing key, or it was changed, even if its hashes were recomputed. | `File`, `Line`, `Hash` |
+| `SignatureInvalid` | `Test-CCFLogChain` | The signature of a line does not match its text and chain hash under any public key given: the line was not written with the signing key, or it was changed (its text, or its hash, even if the hashes were recomputed). | `File`, `Line`, `Hash` |
 | `MixedSigningKinds` | `Test-CCFLogChain` | The log mixes lines signed with a chain key (HMAC) and lines signed with a signing key: two different setups wrote it. | `File`, `Line` |
 
 ## Codes of the folder chain

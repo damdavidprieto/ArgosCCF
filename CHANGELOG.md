@@ -15,8 +15,9 @@ Everything here is backward compatible: existing logs, keys, anchors and calls k
 - **Signed logs.** `New-CCFSigningKey` creates an ECDSA P-256 key pair: the private key is protected by its permissions
   and by DPAPI for the computer, the public key is a PEM file anyone can read. `Initialize-CCFLogger -SigningKeyPath`
   signs every chained line (`#chain=<hash> #sig=<signature>`), and `Test-CCFLogChain -PublicKeyPath` checks the logs
-  with the public key alone, with `-PublicKeyFingerprint` to pin it. The threat model and its limits are in
-  `Docs/Security.md`.
+  with the public key alone, with `-PublicKeyFingerprint` to pin it. Each signature covers the line's text as well as
+  its chain hash, so changing a signed line breaks its signature, the first line of a file included. The threat model
+  and its limits are in `Docs/Security.md`.
 - **Stable reason codes.** `Test-CCFLogChain`, `Test-CCFFolderChain`, `Test-CCFHealth` and `Export-CCFEvidence` return
   `ReasonCode` and `ReasonData` next to `Reason`, so a caller can write its own message. The codes are listed in
   `Docs/Verification-Codes.md`.
@@ -34,6 +35,12 @@ Everything here is backward compatible: existing logs, keys, anchors and calls k
 - The help of `Write-CCFLogInfo`, `Write-CCFLogSuccess`, `Write-CCFLogWarn`, `Write-CCFLogError`, `Write-CCFLogCritical`
   and `Write-CCFLogDebug` says they do the same as `Write-CCFLog -Level` and are kept for existing scripts. README
   explains which to use.
+
+### Not verified yet
+- sin verificar en sesión elevada: `New-CCFSigningKey` (its owner, its permissions and the DPAPI protection for the
+  computer), and signing with a service account such as `NT AUTHORITY\LOCAL SERVICE` (`-Signer`) while an ordinary
+  account is refused. Two tests of these paths are skipped outside an elevated Windows session.
+- sin verificar en PowerShell 7.0: the module declares PowerShell 7.0; the tests ran on PowerShell 7.6.10.
 
 ## [3.1.0] - 2026-12-04
 

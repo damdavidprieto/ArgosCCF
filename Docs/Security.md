@@ -165,7 +165,8 @@ This section describes the signing of chained logs (`New-CCFSigningKey`, `Initia
 `Test-CCFLogChain -PublicKeyPath`). A signing key is an ECDSA P-256 key pair from .NET, with no extra dependency.
 
 **The model.** Each chained line gets `#chain=<hash> #sig=<signature>`. The hash is the chain hash, which depends on
-the line and on the line before it. The signature is over that hash, made with the private key. Checking a line means
+the line and on the line before it. The signature is made with the private key over a digest of the chain hash and
+the line's own text, so it binds the text too, including the text of the first line of a file. Checking a line means
 recomputing its hash and verifying the signature with a public key. The checker never needs the private key.
 
 **What it protects against.**
@@ -177,6 +178,8 @@ recomputing its hash and verifying the signature with a public key. The checker 
   it. `Test-CCFLogChain -PublicKeyFingerprint` pins the key you trust, so a replaced public key file is detected.
 - The private key is protected by its permissions, which allow only SYSTEM, the Administrators and the accounts given
   with `-Signer`, and by DPAPI for the computer, so a copy of the file does not work on another computer.
+- Changing the text of a signed line, the first line of a file included, breaks its signature even if its hash is
+  kept. `-IncludeRotated` is not needed for this.
 
 **What it does not protect against.**
 
@@ -188,16 +191,20 @@ recomputing its hash and verifying the signature with a public key. The checker 
 - **Deleted lines and old copies.** A signature cannot show what is no longer in the file: lines removed from the end,
   the whole file deleted, or the file replaced by an older valid copy. Anchors (see above) and the last hash kept
   elsewhere (`Get-CCFLogChainHead`, `-ExpectedLastHash`) show those.
-- **The text of the first line of a file, checked without `-IncludeRotated`.** Its hash is not recomputed, because the
-  line before it is in a rotated copy, and the signature covers the hash, not the text. Changing that text and keeping
-  the hash and the signature passes this check (confirmed by a manual check, not by a test in the suite). `-IncludeRotated` checks the first line against
-  the genesis value, or against the end of the copy that rotation deleted, and catches the change. Signing the text
-  as well would close the gap without that option; this version does not do it.
 - **Lines written before the signing key was in use.** They are checked as chained lines only. A log that starts
   unsigned and is signed later verifies; one whose last lines are not signed does not (`LastLinesNotSigned`).
 - **Replacing the key.** `New-CCFSigningKey -Force` makes logs signed with the old key checkable only with the old
   public key. Keep every public key you used.
 - **Malware running as the signing account**, and the clock of the machine: lines carry the time the writer had.
+
+**Not verified yet.** These parts are written and reviewed, but were not run under the conditions they are for:
+
+- sin verificar en sesión elevada: creating the key with `New-CCFSigningKey`, including its owner (Administrators), its
+  permissions (only SYSTEM, the Administrators and the `-Signer` accounts can read the private key) and the DPAPI
+  protection for the computer. Two tests of these paths run only in an elevated Windows session and are skipped otherwise.
+- sin verificar en sesión elevada: a service account such as `NT AUTHORITY\LOCAL SERVICE` reading the key with `-Signer`,
+  and an ordinary account being refused.
+- sin verificar en PowerShell 7.0: the module declares PowerShell 7.0; the tests ran on PowerShell 7.6.10.
 
 **Practical rules.** Create the key from an elevated session, and keep its folder writable only by administrators, so
 that no ordinary account can replace the key file or the public key file. Give the signing service's account with
