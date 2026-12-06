@@ -52,7 +52,7 @@ jobs:
 
       - name: Cache the modules (Windows)
         if: runner.os == 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/Documents/PowerShell/Modules/Pester
@@ -61,7 +61,7 @@ jobs:
 
       - name: Cache the modules (Linux and macOS)
         if: runner.os != 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.local/share/powershell/Modules/Pester
@@ -91,7 +91,7 @@ jobs:
 
       - name: Upload the package
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.MODULE_NAME }}-package
           path: output/${{ env.MODULE_NAME }}
@@ -100,7 +100,7 @@ jobs:
 
       - name: Upload the test results
         if: always() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results
           path: test-results/
@@ -119,7 +119,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - name: Download the package built on Windows
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ env.MODULE_NAME }}-package
           path: package/${{ env.MODULE_NAME }}
@@ -139,7 +139,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Download the package built on Windows
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ env.MODULE_NAME }}-package
           path: package/${{ env.MODULE_NAME }}
