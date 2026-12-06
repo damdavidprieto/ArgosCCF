@@ -338,7 +338,7 @@ Describe 'Register-CCFSecret' {
         Protect-CCFSensitiveData 'Verano2026' | Should -BeExactly 'Verano2026'
     }
 
-    It 'applies to log entries' -Tag 'Slow', 'Disk' {
+    It 'applies to log entries' -Tag 'Disk' {
         Mock -ModuleName ArgosCCF Write-Host { }
         Register-CCFSecret -Value 'Verano2026'
         $entries = [System.Collections.Generic.List[object]]::new()
@@ -397,7 +397,7 @@ Describe 'Protect-CCFLogFile' {
         )
     }
 
-    It 'writes a redacted copy next to the file and reports the redactions' -Tag 'Slow', 'Disk' {
+    It 'writes a redacted copy next to the file and reports the redactions' -Tag 'Disk' {
         $result = Protect-CCFLogFile -Path $file
         $result.Destination | Should -Be (Join-Path $folder 'transcript.redacted.txt')
         $result.Redactions | Should -Be 2
@@ -405,7 +405,7 @@ Describe 'Protect-CCFLogFile' {
         Get-Content $file | Should -Contain 'Connecting with password=hunter2x'
     }
 
-    It 'does not overwrite without -Force, and overwrites the original only when asked' -Tag 'Slow', 'Disk' {
+    It 'does not overwrite without -Force, and overwrites the original only when asked' -Tag 'Disk' {
         $null = Protect-CCFLogFile -Path $file
         { Protect-CCFLogFile -Path $file -ErrorAction Stop } | Should -Throw '*already exists*'
         $result = Protect-CCFLogFile -Path $file -Destination $file -Force
@@ -413,17 +413,17 @@ Describe 'Protect-CCFLogFile' {
         Get-Content $file -Raw | Should -Not -Match 'hunter2x'
     }
 
-    It 'writes nothing with -WhatIf' -Tag 'Slow', 'Disk' {
+    It 'writes nothing with -WhatIf' -Tag 'Disk' {
         Protect-CCFLogFile -Path $file -WhatIf
         Join-Path $folder 'transcript.redacted.txt' | Should -Not -Exist
     }
 
-    It 'accepts Get-ChildItem output from the pipeline' -Tag 'Slow', 'Disk' {
+    It 'accepts Get-ChildItem output from the pipeline' -Tag 'Disk' {
         $results = @(Get-ChildItem -Path $folder -Filter *.txt | Protect-CCFLogFile)
         $results.Count | Should -Be 1
     }
 
-    It 'reports a missing file' -Tag 'Slow', 'Disk' {
+    It 'reports a missing file' -Tag 'Disk' {
         { Protect-CCFLogFile -Path (Join-Path $folder 'missing.txt') -ErrorAction Stop } | Should -Throw '*not found*'
     }
 }
