@@ -13,9 +13,9 @@ ArgosCCF/
 ├── Core/                # Function files, loaded into the module's own scope
 │   ├── Redaction.ps1        # Secret redaction rules, registered secrets, Protect-CCFLogFile
 │   └── Logging.ps1          # Structured logging, background writer, chains and anchors, security/audit records, retention
-├── Tests/               # Pester: QA/, Unit/, Integration/
-├── Docs/                # This documentation
-├── Examples/            # Runnable examples, run by the tests
+├── tests/               # Pester: QA/, Unit/, Integration/
+├── docs/                # This documentation
+├── examples/            # Runnable examples, run by the tests
 ├── build.ps1            # Analysis, tests and package in output/ArgosCCF
 ├── PSScriptAnalyzerSettings.psd1
 ├── CHANGELOG.md
@@ -161,9 +161,9 @@ Tests use [Pester 5](https://pester.dev/) and are split by scope:
 
 | Folder | What it covers |
 |---|---|
-| `Tests/QA` | Module quality, as in the Sampler template: complete help for every exported command, no PSScriptAnalyzer findings with `PSScriptAnalyzerSettings.psd1`, changelog format, manifest metadata and exports |
-| `Tests/Unit` | Each Core area (redaction, logging, chains and anchors, background writer), security checks (log names, log forging) and the examples |
-| `Tests/Integration` | End to end: what reaches the log files (redaction, JSON, security and audit records, retention) |
+| `tests/QA` | Module quality, as in the Sampler template: complete help for every exported command, no PSScriptAnalyzer findings with `PSScriptAnalyzerSettings.psd1`, changelog format, manifest metadata and exports |
+| `tests/Unit` | Each Core area (redaction, logging, chains and anchors, background writer), security checks (log names, log forging) and the examples |
+| `tests/Integration` | End to end: what reaches the log files (redaction, JSON, security and audit records, retention) |
 
 A minimal test file:
 

@@ -1,6 +1,6 @@
 name: Publish
 
-# Same workflow in HermesConsoleUI, ArgosCCF and ThemisRules; only MODULE_NAME changes.
+# Same workflow in every module that follows this standard; only MODULE_NAME changes.
 # Publishes output/<module> (never the repository root) to the PowerShell Gallery when a version
 # tag is pushed, e.g. `git tag v1.4.0 && git push origin v1.4.0`, then creates a GitHub release
 # with that version's CHANGELOG section.

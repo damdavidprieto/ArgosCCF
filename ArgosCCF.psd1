@@ -1,6 +1,6 @@
 ﻿@{
     RootModule           = 'ArgosCCF.psm1'
-    ModuleVersion        = '3.2.0'
+    ModuleVersion        = '3.2.1'
     CompatiblePSEditions = @('Core')
     GUID                 = 'a4ce1d7d-c89a-46eb-9a85-5edccd5dab32'
     Author               = 'David Prieto'
@@ -73,6 +73,7 @@
         PSData = @{
             Tags         = @('Logging', 'Redaction', 'Secrets', 'Masking', 'Sanitize', 'Security', 'Audit', 'Transcript', 'SIEM', 'Compliance', 'DevSecOps', 'Windows', 'Linux', 'MacOS', 'PSEdition_Core')
             LicenseUri   = 'https://github.com/damdavidprieto/ArgosCCF/blob/main/LICENSE'
+            RequireLicenseAcceptance = $false
             ProjectUri   = 'https://github.com/damdavidprieto/ArgosCCF'
             ReleaseNotes = 'See https://github.com/damdavidprieto/ArgosCCF/blob/main/CHANGELOG.md'
         }

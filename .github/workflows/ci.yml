@@ -1,6 +1,6 @@
 name: CI
 
-# ArgosCCF: PowerShell 7 only. Same layout as HermesConsoleUI and ThemisRules.
+# ArgosCCF: PowerShell 7 only. Same layout as the other modules that follow this standard.
 #  - PowerShell 7 on Windows: analysis, the whole test suite and the package (build.ps1). The package is uploaded
 #    as an artifact that the other jobs use, and an install check installs it with Install-Module from a local
 #    repository, where it must load automatically, the way users get it from the Gallery.
@@ -12,8 +12,11 @@ name: CI
 on:
   push:
     branches: [ main ]
+    # Changes that only touch documentation do not need the build. main has no required checks, so nothing waits for them.
+    paths-ignore: [ '**.md', 'docs/**', 'examples/**' ]
   pull_request:
     branches: [ main ]
+    paths-ignore: [ '**.md', 'docs/**', 'examples/**' ]
   workflow_dispatch:
 
 permissions:
@@ -25,13 +28,13 @@ concurrency:
 
 env:
   MODULE_NAME: ArgosCCF
-  TESTS_PATH: ./Tests
+  TESTS_PATH: ./tests
   PESTER_VERSION: '5.9.1'
   PSSCRIPTANALYZER_VERSION: '1.25.0'
   # A command from the module, run in a new session to prove auto-loading works.
   SMOKE_TEST: "Write-CCFLogInfo 'Auto-loaded'; if ((Test-CCFHealth).Status -ne 'OK') { throw 'Test-CCFHealth did not report OK' }"
-  # Run on the package built on Windows: it loads with its 49 exported functions, and a log line can be written.
-  PACKAGE_CHECK: "Import-Module ./package/ArgosCCF/ArgosCCF.psd1; if ((Get-Command -Module ArgosCCF).Count -ne 49) { throw 'Unexpected number of commands' }; Write-CCFLogInfo 'Package check'"
+  # Run on the package built on Windows: it loads with every function its manifest exports (read from the package, never a number written here), and a log line can be written.
+  PACKAGE_CHECK: "$manifest = Import-PowerShellDataFile ./package/ArgosCCF/ArgosCCF.psd1; Import-Module ./package/ArgosCCF/ArgosCCF.psd1; $expected = @($manifest.FunctionsToExport).Count; $actual = @(Get-Command -Module ArgosCCF).Count; if ($actual -ne $expected) { throw ('Unexpected number of commands: {0}, the manifest exports {1}' -f $actual, $expected) }; Write-CCFLogInfo 'Package check'"
 
 jobs:
   test:
@@ -42,7 +45,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        # A pull request runs every operating system. A push to main runs Windows only: the same code was already checked in the pull request.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["windows-latest","ubuntu-latest","macos-latest"]') || fromJSON('["windows-latest"]') }}
     steps:
       - uses: actions/checkout@v7
 

@@ -1,5 +1,5 @@
 ﻿BeforeDiscovery {
-    $script:examples = Get-ChildItem -Path (Join-Path $PSScriptRoot '..\..\Examples') -Filter '*.ps1' |
+    $script:examples = Get-ChildItem -Path (Join-Path $PSScriptRoot '..\..\examples') -Filter '*.ps1' |
         ForEach-Object { @{ Name = $_.Name; Path = $_.FullName } }
 }
 

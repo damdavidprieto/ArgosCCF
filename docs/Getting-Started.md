@@ -103,7 +103,7 @@ Get-CCFAnchor -Source 'MyApp' -EventId 1003 -Since (Get-Date).AddDays(-30)
 
 ## Examples
 
-The `Examples/` folder has one runnable script per area: `01-Logging.ps1` and `05-Redaction.ps1`.
+The `examples/` folder has one runnable script per area: `01-Logging.ps1` and `05-Redaction.ps1`.
 
 ## Next
 

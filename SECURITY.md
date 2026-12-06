@@ -23,7 +23,7 @@ You can expect an initial response within a few days. If you do not hear back, p
 
 ## Security Features
 
-See [Docs/Security.md](Docs/Security.md) for details and a checklist. In short:
+See [docs/Security.md](docs/Security.md) for details and a checklist. In short:
 
 *   **Secret redaction**: keyword- and entropy-based redaction of messages and data before they are logged.
 *   **Log integrity**: one entry per line (line breaks cannot forge entries), no terminal escape sequences, and log files that cannot leave the Logs folder.
