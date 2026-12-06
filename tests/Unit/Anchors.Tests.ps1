@@ -48,7 +48,7 @@ Describe 'Anchors of your own' {
         { Write-CCFAnchor -Source 'App Tests' -EventId 1001 -Kind 'two words' -Text 'x' } | Should -Throw
     }
 
-    It 'reads anchors written earlier by another program in the same format' -Skip:($IsLinux -or $IsMacOS) -Tag 'Slow', 'EventLog' {
+    It 'reads anchors written earlier by another program in the same format' -Skip:($IsLinux -or $IsMacOS) -Tag 'EventLog' {
         Set-CCFAnchorStore -Store EventLog
         try {
             # As a program wrote them before 2.2.0: "<kind> <text>", one event ID per kind.
@@ -75,7 +75,7 @@ Describe 'Anchors per category' {
         $monitor = Join-Path $folder 'CCF_Monitor.log'
     }
 
-    It 'anchors one log with its own interval, and the others with theirs' -Tag 'Slow', 'EventLog', 'Disk' {
+    It 'anchors one log with its own interval, and the others with theirs' -Tag 'EventLog', 'Disk' {
         Register-CCFChainAnchor -EventLogSource 'App Tests' -EventId 1100
         Register-CCFChainAnchor -EventLogSource 'App Tests' -EventId 1106 -Category 'Monitor' -MinimumSeconds 3600
         Write-CCFAuditRecord -Action 'A' -User 'u'
@@ -96,7 +96,7 @@ Describe 'Anchors per category' {
         (Test-CCFLogChain -Path $monitor -EventLogSource 'App Tests' -EventId 1106).Valid | Should -BeFalse
     }
 
-    It 'goes back to the registration for every category when the one of a category is removed' -Tag 'Slow', 'EventLog', 'Disk' {
+    It 'goes back to the registration for every category when the one of a category is removed' -Tag 'EventLog', 'Disk' {
         Register-CCFChainAnchor -EventLogSource 'App Tests' -EventId 1100
         Register-CCFChainAnchor -EventLogSource 'App Tests' -EventId 1106 -Category 'Monitor'
         Register-CCFChainAnchor -Category 'Monitor'
@@ -109,7 +109,7 @@ Describe 'Anchors per category' {
         (Save-CCFChainAnchor) | Should -BeNullOrEmpty
     }
 
-    It 'does not mix the anchors of a log with the same name in another folder' -Tag 'Slow', 'EventLog', 'Disk' {
+    It 'does not mix the anchors of a log with the same name in another folder' -Tag 'EventLog', 'Disk' {
         Register-CCFChainAnchor -EventLogSource 'App Tests'
         Write-CCFAuditRecord -Action 'A' -User 'u'
         $mine = Join-Path (Split-Path $monitor) 'CCF_Audit.log'
@@ -139,7 +139,7 @@ Describe 'Chains of folders' {
         $two = New-ReportFolder ('two-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
     }
 
-    It 'hashes every file with its relative path' -Tag 'Slow', 'Disk' {
+    It 'hashes every file with its relative path' -Tag 'Disk' {
         $before = Get-CCFFolderHash -Path $one
         $before.Files | Should -Be 2
         (Get-CCFFolderHash -Path $one).Hash | Should -Be $before.Hash
@@ -147,7 +147,7 @@ Describe 'Chains of folders' {
         (Get-CCFFolderHash -Path $one).Hash | Should -Not -Be $before.Hash
     }
 
-    It 'finds a folder changed after it was recorded, and tolerates folders deleted by age' -Tag 'Slow', 'EventLog', 'Disk' {
+    It 'finds a folder changed after it was recorded, and tolerates folders deleted by age' -Tag 'EventLog', 'Disk' {
         Register-CCFChainAnchor -EventLogSource 'App Tests' -Category 'Folders'
         $added = Add-CCFFolderHash -Folder $one
         $null = Add-CCFFolderHash -Folder $two
@@ -176,7 +176,7 @@ Describe 'Chains of folders' {
         $r.DeletedEarly.Path | Should -Be $two
     }
 
-    It 'ignores folder lines that are not chained, and finds moved folders with -Root' -Tag 'Slow', 'Disk' {
+    It 'ignores folder lines that are not chained, and finds moved folders with -Root' -Tag 'Disk' {
         $null = Add-CCFFolderHash -Folder $one
         Add-Content -Path (Join-Path $logs 'CCF_Folders.log') -Value "[2026-11-26T10:00:00.000Z] [INFO] [Folders] [FOLDER] $('0' * 64) files=1 $one"
         $r = Test-CCFFolderChain
@@ -194,7 +194,7 @@ Describe 'Chains of folders' {
         $r.Missing.Count | Should -Be 0
     }
 
-    It 'packs folders in the evidence and compares them with the hash recorded' -Tag 'Slow', 'Disk' {
+    It 'packs folders in the evidence and compares them with the hash recorded' -Tag 'Disk' {
         $null = Add-CCFFolderHash -Folder $one
         $folderLog = Join-Path $logs 'CCF_Folders.log'
         $zip = Join-Path $TestDrive ('folders-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + '.zip')
@@ -263,7 +263,7 @@ Describe 'Decoded commands' {
 }
 
 Describe 'A key for several accounts' -Skip:($IsLinux -or $IsMacOS) {
-    It 'works for the accounts given, and only they can read the file' -Tag 'Slow', 'Disk' {
+    It 'works for the accounts given, and only they can read the file' -Tag 'Disk' {
         $key = Join-Path $TestDrive 'keys\shared.key'
         $null = New-CCFChainKey -Path $key -Reader 'S-1-5-19'
         [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($key), 0, 13) | Should -Be 'ArgosCCF-LM1:'
@@ -281,7 +281,7 @@ Describe 'A key for several accounts' -Skip:($IsLinux -or $IsMacOS) {
         $r.KeyedEntries | Should -Be 1
     }
 
-    It 'checks every account before it writes anything' -Tag 'Slow', 'Disk' {
+    It 'checks every account before it writes anything' -Tag 'Disk' {
         $key = Join-Path $TestDrive 'keys\nobody.key'
         { New-CCFChainKey -Path $key -Reader 'NoSuchAccount-ArgosCCF-Tests' } | Should -Throw '*does not exist*'
         $key | Should -Not -Exist

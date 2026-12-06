@@ -7,6 +7,9 @@ name: CI
 #  - PowerShell 7 on Linux and macOS: analysis, the tests tagged CrossPlatform (not slow: they do not use the event
 #    log or write files, and they are not Windows-only) and the build. The package from the Windows job is then
 #    imported there.
+#  - PowerShell 7.0 (the oldest supported version), on Windows, for pull requests only: the suite and the package check.
+#  - A nightly run at 03:17 UTC on Windows runs every test. A push to main leaves out the tests tagged Slow (more
+#    than 2 seconds each); pull requests run all of them.
 # Pester and PSScriptAnalyzer are pinned below and cached per version. A new push cancels the run in progress.
 
 on:
@@ -17,6 +20,8 @@ on:
   pull_request:
     branches: [ main ]
     paths-ignore: [ '**.md', 'docs/**', 'examples/**' ]
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -82,11 +87,17 @@ jobs:
       - name: Analyze, test and build (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./build.ps1 -TestResultPath test-results/pester-windows.xml
+        env:
+          # The application names the hygiene test must not find in any tracked file (a repository variable, never written here).
+          FORBIDDEN_APP_NAMES: ${{ vars.FORBIDDEN_APP_NAMES }}
+        # A push to main leaves out the Slow tests; pull requests and the nightly run include them.
+        run: ./build.ps1 -TestResultPath test-results/pester-windows.xml ${{ github.event_name == 'push' && '-ExcludeTag Slow' || '' }}
 
       - name: Analyze, test and build (Linux and macOS)
         if: runner.os != 'Windows'
         shell: pwsh
+        env:
+          FORBIDDEN_APP_NAMES: ${{ vars.FORBIDDEN_APP_NAMES }}
         run: ./build.ps1 -TestTag CrossPlatform
 
       - name: Upload the package
@@ -106,6 +117,58 @@ jobs:
           path: test-results/
           if-no-files-found: warn
           retention-days: 7
+
+  powershell-70:
+    name: PowerShell 7.0 on Windows
+    # Pull requests only: the oldest supported version must pass before a change is merged.
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    # A hung runner fails here instead of running for GitHub's 6-hour default.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the latest PowerShell 7.0.x
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The newest 7.0.x release tag is read from GitHub, so the version is never written here.
+          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; 'User-Agent' = 'ArgosCCF-CI' }
+          $refs = Invoke-RestMethod 'https://api.github.com/repos/PowerShell/PowerShell/git/matching-refs/tags/v7.0.' -Headers $headers
+          $tag = @($refs.ref | ForEach-Object { $_ -replace '^refs/tags/', '' } |
+              Where-Object { $_ -match '^v7\.0\.\d+$' } |
+              Sort-Object { [version]$_.TrimStart('v') } -Descending)[0]
+          if (-not $tag) { throw 'No PowerShell 7.0.x release was found.' }
+          $version = $tag.TrimStart('v')
+          $zip = Join-Path $env:RUNNER_TEMP "PowerShell-$version.zip"
+          Invoke-WebRequest -Uri "https://github.com/PowerShell/PowerShell/releases/download/$tag/PowerShell-$version-win-x64.zip" -OutFile $zip
+          $dir = Join-Path $env:RUNNER_TEMP "pwsh-$version"
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $pwsh = Join-Path $dir 'pwsh.exe'
+          $actual = & $pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          if (-not $actual.StartsWith('7.0.')) { throw "Expected PowerShell 7.0.x, got $actual" }
+          "PWSH70=$pwsh" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "Using PowerShell $actual"
+
+      - name: Analyze, test and build (PowerShell 7.0)
+        shell: pwsh
+        env:
+          FORBIDDEN_APP_NAMES: ${{ vars.FORBIDDEN_APP_NAMES }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:PWSH70 -NoProfile -File ./build.ps1 -InstallDependencies -TestResultPath test-results/pester-70.xml
+          if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed on PowerShell 7.0 (exit code $LASTEXITCODE)." }
+
+      - name: Package check (PowerShell 7.0)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The same check as the other jobs, run on the package just built with PowerShell 7.0.
+          $check = $env:PACKAGE_CHECK -replace 'package/ArgosCCF', 'output/ArgosCCF'
+          & $env:PWSH70 -NoProfile -Command $check
+          if ($LASTEXITCODE -ne 0) { throw "The package check failed on PowerShell 7.0 (exit code $LASTEXITCODE)." }
 
   package-check:
     name: Package on ${{ matrix.os }}

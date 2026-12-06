@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-06
+
+No change to the commands or their parameters.
+
+### Changed
+
+- CI: a pull request also runs on PowerShell 7.0 (the latest 7.0.x), on Windows, and must pass before it is merged.
+- CI: a nightly run at 03:17 UTC runs every test. A push to main leaves out the tests tagged `Slow` (more than two
+  seconds each); pull requests run all of them.
+- Tests: only the tests that take more than two seconds carry the `Slow` tag.
+
+### Added
+
+- A repository hygiene test: no tracked file may contain an application name listed in the
+  `FORBIDDEN_APP_NAMES` repository variable. Locally it is skipped with a warning when the variable is not set.
+
 ## [3.2.1] - 2026-12-05
 
 No change to the commands or their parameters.

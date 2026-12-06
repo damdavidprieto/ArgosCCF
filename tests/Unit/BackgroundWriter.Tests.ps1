@@ -29,7 +29,7 @@ Describe 'Background writer' {
 
     AfterEach { Stop-CCFLogWriter -WarningAction SilentlyContinue }
 
-    It 'is off by default' -Tag 'Slow', 'Disk' {
+    It 'is off by default' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'bg.log'
         $state = Get-CCFLogWriter
         $state.Mode | Should -Be 'Direct'
@@ -37,7 +37,7 @@ Describe 'Background writer' {
         $state.Queued | Should -Be 0
     }
 
-    It 'writes every entry, in order, once the queue is waited for' -Tag 'Slow', 'Disk' {
+    It 'writes every entry, in order, once the queue is waited for' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'bg.log' -Background
         (Get-CCFLogWriter).Mode | Should -Be 'Background'
         for ($i = 0; $i -lt 500; $i++) { Write-CCFLogInfo "entry $i" }
@@ -51,14 +51,14 @@ Describe 'Background writer' {
         $state.Queued | Should -Be 0
     }
 
-    It 'still redacts secrets before they are queued' -Tag 'Slow', 'Disk' {
+    It 'still redacts secrets before they are queued' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'bg.log' -Background
         Write-CCFLogInfo 'password=Sup3rS3cretValue!'
         Wait-CCFLogWriter
         (Get-LogLine $file) -join "`n" | Should -Not -Match 'Sup3rS3cretValue'
     }
 
-    It 'waits for ERROR, CRITICAL, -NoBuffer, Security and Audit entries' -Tag 'Slow', 'Disk' {
+    It 'waits for ERROR, CRITICAL, -NoBuffer, Security and Audit entries' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'bg.log' -Background
         Write-CCFLogError 'an error'
         (Get-LogLine $file)[-1] | Should -Match 'an error$'
@@ -72,7 +72,7 @@ Describe 'Background writer' {
         (Get-LogLine (Join-Path $folder 'CCF_Audit.log'))[-1] | Should -Match 'bob Delete'
     }
 
-    It 'rotates files written from the background' -Tag 'Slow', 'Disk' {
+    It 'rotates files written from the background' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'bg.log' -MaxMB 1 -Background
         [System.IO.File]::WriteAllText($file, 'x' * (1MB + 10))
         Write-CCFLogInfo 'after the limit'
@@ -81,7 +81,7 @@ Describe 'Background writer' {
         (Get-LogLine $file).Count | Should -Be 1
     }
 
-    It 'keeps every entry when several runspaces write in the background to the same file' -Tag 'Slow', 'Disk' {
+    It 'keeps every entry when several runspaces write in the background to the same file' -Tag 'Disk' {
         $pool = [runspacefactory]::CreateRunspacePool(1, 4)
         $pool.Open()
         try {
@@ -112,7 +112,7 @@ Describe 'Background writer' {
         }
     }
 
-    It 'counts entries it cannot write and reports them' -Tag 'Slow', 'Disk' {
+    It 'counts entries it cannot write and reports them' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'bg.log' -Background
         # A folder where the file should be: every write fails.
         $null = New-Item -ItemType Directory -Path $file -Force
@@ -126,7 +126,7 @@ Describe 'Background writer' {
         $warned | Should -Match 'could not be written'
     }
 
-    It 'writes the queue and returns to direct writing when stopped' -Tag 'Slow', 'Disk' {
+    It 'writes the queue and returns to direct writing when stopped' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'bg.log' -Background
         for ($i = 0; $i -lt 100; $i++) { Write-CCFLogInfo "entry $i" }
         Stop-CCFLogWriter
@@ -136,7 +136,7 @@ Describe 'Background writer' {
         (Get-LogLine $file)[-1] | Should -Match 'direct again$'
     }
 
-    It 'stops the background writer when the logger is initialized again without -Background' -Tag 'Slow', 'Disk' {
+    It 'stops the background writer when the logger is initialized again without -Background' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'bg.log' -Background
         for ($i = 0; $i -lt 50; $i++) { Write-CCFLogInfo "entry $i" }
         Initialize-CCFLogger -Path $folder -FileName 'second.log'
@@ -144,7 +144,7 @@ Describe 'Background writer' {
         (Get-LogLine $file).Count | Should -Be 50
     }
 
-    It 'writes the queue when the module is imported again' -Tag 'Slow', 'Disk' {
+    It 'writes the queue when the module is imported again' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'bg.log' -Background
         for ($i = 0; $i -lt 200; $i++) { Write-CCFLogInfo "entry $i" }
         Import-Module $manifest -Force
@@ -152,14 +152,14 @@ Describe 'Background writer' {
         (Get-LogLine $file).Count | Should -Be 200
     }
 
-    It 'returns at once when there is no background writer' -Tag 'Slow', 'Disk' {
+    It 'returns at once when there is no background writer' -Tag 'Disk' {
         Stop-CCFLogWriter
         { Wait-CCFLogWriter -TimeoutSeconds 0; Stop-CCFLogWriter } | Should -Not -Throw
     }
 }
 
 Describe 'Background writer at exit' {
-    It 'writes the queue and keeps the exit code when PowerShell exits' -Tag 'Slow', 'Disk' {
+    It 'writes the queue and keeps the exit code when PowerShell exits' -Tag 'Disk', 'Slow' {
         $exe = if ($PSVersionTable.PSEdition -eq 'Core') { (Get-Process -Id $PID).Path } else { 'powershell.exe' }
         $folder = Join-Path $TestDrive 'exit'
         $command = "Import-Module '$manifest' 6>`$null; Register-CCFLogProvider -ProviderScript { } 6>`$null; " +

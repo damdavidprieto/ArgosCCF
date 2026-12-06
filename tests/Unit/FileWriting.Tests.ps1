@@ -16,7 +16,7 @@ AfterAll {
 }
 
 Describe 'Concurrent writers' {
-    It 'keeps every entry when several runspaces write to the same file at the same time' -Tag 'Slow', 'Disk' {
+    It 'keeps every entry when several runspaces write to the same file at the same time' -Tag 'Disk' {
         $folder = Join-Path $TestDrive 'concurrent'
         $pool = [runspacefactory]::CreateRunspacePool(1, 4)
         $pool.Open()
@@ -42,7 +42,7 @@ Describe 'Concurrent writers' {
         foreach ($t in 1..4) { @($lines | Where-Object { $_ -match " t$t-\d+$" }).Count | Should -Be 100 }
     }
 
-    It 'uses one lock name per file, ignoring case on Windows' -Tag 'Slow', 'Disk' {
+    It 'uses one lock name per file, ignoring case on Windows' -Tag 'Disk' {
         InModuleScope ArgosCCF -Parameters @{ Folder = $TestDrive } {
             param($Folder)
             $a = Get-CCFFileMutexName -Path (Join-Path $Folder 'a.log')
@@ -55,7 +55,7 @@ Describe 'Concurrent writers' {
         }
     }
 
-    It 'releases the lock after each write' -Tag 'Slow', 'Disk' {
+    It 'releases the lock after each write' -Tag 'Disk' {
         $folder = Join-Path $TestDrive 'lock'
         Initialize-CCFLogger -Path $folder -FileName 'lock.log'
         Write-CCFLogInfo 'one entry'
@@ -73,7 +73,7 @@ Describe 'Rotation during a session' {
         $big = 'x' * (1MB + 10)
     }
 
-    It 'rotates the session file before a write once it is larger than -MaxMB' -Tag 'Slow', 'Disk' {
+    It 'rotates the session file before a write once it is larger than -MaxMB' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'session.log' -MaxMB 1 -MaxRolling 3
         [System.IO.File]::WriteAllText((Join-Path $folder 'session.log'), $big)
         Write-CCFLogInfo 'after the limit'
@@ -82,7 +82,7 @@ Describe 'Rotation during a session' {
         @(Get-Content (Join-Path $folder 'session.log')).Count | Should -Be 1
     }
 
-    It 'rotates category files too' -Tag 'Slow', 'Disk' {
+    It 'rotates category files too' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'session.log' -MaxMB 1
         [System.IO.File]::WriteAllText((Join-Path $folder 'CCF_Audit.log'), $big)
         Write-CCFAuditRecord -Action 'Test' -User 'bob'
@@ -90,7 +90,7 @@ Describe 'Rotation during a session' {
         @(Get-Content (Join-Path $folder 'CCF_Audit.log')).Count | Should -Be 1
     }
 
-    It 'keeps at most -MaxRolling rotated files' -Tag 'Slow', 'Disk' {
+    It 'keeps at most -MaxRolling rotated files' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'session.log' -MaxMB 1 -MaxRolling 2
         foreach ($round in 1..4) {
             [System.IO.File]::WriteAllText((Join-Path $folder 'session.log'), $big)
@@ -99,7 +99,7 @@ Describe 'Rotation during a session' {
         @(Get-ChildItem $folder -Filter 'session.log*').Name | Sort-Object | Should -Be @('session.log', 'session.log.1', 'session.log.2')
     }
 
-    It 'does not rotate a file below the limit' -Tag 'Slow', 'Disk' {
+    It 'does not rotate a file below the limit' -Tag 'Disk' {
         Initialize-CCFLogger -Path $folder -FileName 'session.log' -MaxMB 1
         Write-CCFLogInfo 'small'
         Write-CCFLogInfo 'still small'
@@ -108,7 +108,7 @@ Describe 'Rotation during a session' {
 }
 
 Describe 'File format' {
-    It 'writes UTF-8 without BOM, one entry per line' -Tag 'Slow', 'Disk' {
+    It 'writes UTF-8 without BOM, one entry per line' -Tag 'Disk' {
         $folder = Join-Path $TestDrive 'format'
         Initialize-CCFLogger -Path $folder -FileName 'format.log'
         Write-CCFLogInfo "año ñandú`nsecond line"

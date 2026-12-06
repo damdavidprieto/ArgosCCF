@@ -31,7 +31,7 @@ Describe 'Data folder' {
         $root | Should -Not -BeLike "$moduleRoot*"
     }
 
-    It 'writes logs and records outside the module folder' -Tag 'Slow', 'Disk' {
+    It 'writes logs and records outside the module folder' -Tag 'Disk' {
         $before = @(Get-ChildItem -LiteralPath $moduleRoot -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
         Initialize-CCFLogger -FileName 'DataFolder.log'
         Write-CCFLogInfo 'into the data folder'
@@ -46,7 +46,7 @@ Describe 'Data folder' {
 Describe 'Initialize-CCFLogger -Path' {
     AfterEach { InModuleScope ArgosCCF { $script:CCFPaths.LogsPathOverride = $null } }
 
-    It 'writes the session log and the category files to the chosen folder, creating it' -Tag 'Slow', 'Disk' {
+    It 'writes the session log and the category files to the chosen folder, creating it' -Tag 'Disk' {
         $folder = Join-Path $TestDrive 'script-logs'
         Initialize-CCFLogger -Path $folder -FileName 'Deploy.log'
         Write-CCFLogInfo 'deploying'
@@ -56,7 +56,7 @@ Describe 'Initialize-CCFLogger -Path' {
         Join-Path $folder 'CCF_Security.log' | Should -Exist
     }
 
-    It 'resolves a relative path from the current location' -Tag 'Slow', 'Disk' {
+    It 'resolves a relative path from the current location' -Tag 'Disk' {
         Push-Location $TestDrive
         try {
             Initialize-CCFLogger -Path 'relative-logs'
@@ -65,7 +65,7 @@ Describe 'Initialize-CCFLogger -Path' {
         finally { Pop-Location }
     }
 
-    It 'throws when the folder cannot be written' -Tag 'Slow', 'Disk' {
+    It 'throws when the folder cannot be written' -Tag 'Disk' {
         $file = Join-Path $TestDrive 'not-a-folder.txt'
         Set-Content -Path $file -Value 'x'
         { Initialize-CCFLogger -Path (Join-Path $file 'logs') } | Should -Throw '*cannot be created or written*'
