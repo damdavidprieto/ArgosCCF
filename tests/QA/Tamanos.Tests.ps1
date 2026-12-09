@@ -1,4 +1,4 @@
-# Tamaños del código: informa de lo que supera el estándar común. No bloquea: este test siempre pasa.
+﻿# Tamaños del código: informa de lo que supera el estándar común. No bloquea: este test siempre pasa.
 # Ficheros .ps1 y .psm1 (código y pruebas): aviso desde 400 líneas, tope 600.
 # Funciones del código (no las de las pruebas): aviso desde 100 líneas, tope 150.
 # Se cuentan las líneas totales del fichero. Una función se mide desde su palabra `function` hasta su llave de cierre.
