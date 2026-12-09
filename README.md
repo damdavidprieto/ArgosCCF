@@ -150,7 +150,7 @@ their full documentation, so a feature that is not in those READMEs may still ex
 ```
 
 `build.ps1` takes `-SkipAnalysis`, `-SkipTests`, `-SkipBuild`, `-TestTag` and `-ExcludeTag`. Tests are tagged
-`CrossPlatform`, `Windows` or `Slow`. No single test may take more than 10 seconds; the suite should take less than
+`CrossPlatform`, `Windows` or `Slow` (Slow: more than 2 seconds). No single test may take more than 10 seconds; the suite should take less than
 60 seconds locally, and the ten slowest tests are printed after every run. The tests write logs to a temporary data
 folder (`$env:CCF_DATA_PATH`), never to yours.
 
